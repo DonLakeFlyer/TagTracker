@@ -36,10 +36,17 @@ jobs:
       QT_ANDROID_ABIS: arm64-v8a
       QT_ANDROID_KEYSTORE_PATH: ${{ github.workspace }}/custom/deploy/android/debug.keystore
       QT_ANDROID_KEYSTORE_ALIAS: androiddebugkey
-      QT_ANDROID_KEYSTORE_STORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-      QT_ANDROID_KEYSTORE_KEY_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+      # Pull requests never receive the signing password, so they sign with a throwaway keystore
+      QT_ANDROID_KEYSTORE_STORE_PASS: ${{ github.event_name != 'pull_request' && secrets.ANDROID_KEYSTORE_PASSWORD || '' }}
+      QT_ANDROID_KEYSTORE_KEY_PASS: ${{ github.event_name != 'pull_request' && secrets.ANDROID_KEYSTORE_PASSWORD || '' }}
 
     steps:
+      - name: Require signing password
+        if: ${{ github.event_name != 'pull_request' && env.QT_ANDROID_KEYSTORE_STORE_PASS == '' }}
+        run: |
+          echo "::error::ANDROID_KEYSTORE_PASSWORD is not set, so the APK cannot be signed"
+          exit 1
+
       - name: Checkout repo
         uses: actions/checkout@v7
         with:
@@ -58,6 +65,11 @@ jobs:
 
       - name: Install host build dependencies
         uses: ./.github/actions/install-dependencies
+
+      # PR runs get no signing password, which leaves apksigner prompting on closed stdin
+      - name: Create Debug Keystore
+        if: ${{ github.event_name == 'pull_request' }}
+        run: python3 "${GITHUB_WORKSPACE}/tools/ci/android/android_sdk_helper.py" debug-keystore
 
       - name: CMake configure
         uses: ./.github/actions/cmake-configure
