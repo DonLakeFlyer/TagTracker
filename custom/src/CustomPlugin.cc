@@ -15,6 +15,7 @@
 #include "FunctionState.h"
 #include "SayState.h"
 #include "RotationInfo.h"
+#include "TelemetryPairing.h"
 
 #include "Vehicle.h"
 #include "FirmwarePlugin.h"
@@ -112,7 +113,31 @@ void CustomPlugin::init()
                                                                   true);
     }
 
-    _csvLogManager.csvClearPrevRotationLogs();
+    _csvLogManager.init();
+    // QML UI tests call init() once per test on the same plugin. Queued so QGroundControl has finished
+    // the telemetry file first: MAVLinkProtocol saves it from its own vehicleRemoved slot.
+    connect(&_csvLogManager, &CSVLogManager::connectionFolderClosed, this, &CustomPlugin::_pairTelemetryForFolder,
+            static_cast<Qt::ConnectionType>(Qt::QueuedConnection | Qt::UniqueConnection));
+    connect(MultiVehicleManager::instance(), &MultiVehicleManager::vehicleAdded, this, &CustomPlugin::_vehicleAdded,
+            Qt::UniqueConnection);
+}
+
+void CustomPlugin::_vehicleAdded()
+{
+    // A failed pulse log resume, e.g. with storage unavailable, is retried on a new connection
+    _pulseLogResumeFailed = false;
+}
+
+void CustomPlugin::_pairTelemetryForFolder(const QString& folderPath)
+{
+    const TelemetryPairing::Result result =
+        TelemetryPairing::pairFolder(folderPath, SettingsManager::instance()->appSettings()->telemetrySavePath());
+    if (result == TelemetryPairing::Result::Ambiguous) {
+        qgcApp()->showAppMessage(
+            tr("Several telemetry files match log folder %1, so none was copied into it.").arg(folderPath));
+    } else if (result == TelemetryPairing::Result::Error) {
+        qgcApp()->showAppMessage(tr("Unable to copy the telemetry file into log folder %1.").arg(folderPath));
+    }
 }
 
 void CustomPlugin::linkConfigurationsLoaded(LinkManager* linkManager)
@@ -125,6 +150,18 @@ void CustomPlugin::linkConfigurationsLoaded(LinkManager* linkManager)
 #else
     Q_UNUSED(linkManager);
 #endif
+
+    // QGroundControl calls this after deleting any unsaved recording a crash left behind,
+    // so only saved telemetry files remain
+    if (!qgcApp()->runningUnitTests() &&
+        !SettingsManager::instance()->appSettings()->disableAllPersistence()->rawValue().toBool()) {
+        const TelemetryPairing::Summary summary = TelemetryPairing::pairAll(
+            _csvLogManager.logSavePath(), SettingsManager::instance()->appSettings()->telemetrySavePath(),
+            _csvLogManager.connectionFolder());
+        qCDebug(CustomPluginLog) << "Startup telemetry pairing: paired" << summary.paired << "unpaired"
+                                 << summary.noTelemetry << "ambiguous" << summary.ambiguous << "errors"
+                                 << summary.errors;
+    }
 }
 
 void CustomPlugin::_addDefaultUdpLink(LinkManager* linkManager, const QString& name, quint16 localPort,
@@ -212,8 +249,6 @@ QUrl CustomOverrideInterceptor::intercept(const QUrl& url, QQmlAbstractUrlInterc
 
 bool CustomPlugin::mavlinkMessage(Vehicle *vehicle, LinkInterface *link, const mavlink_message_t &message)
 {
-    Q_UNUSED(link);
-
     if (message.msgid == MAVLINK_MSG_ID_TUNNEL) {
         mavlink_tunnel_t tunnel;
 
@@ -241,7 +276,7 @@ bool CustomPlugin::mavlinkMessage(Vehicle *vehicle, LinkInterface *link, const m
             _handleDetectorHeartbeat(tunnel);
             return false;
         case COMMAND_ID_HEARTBEAT:
-            _handleTunnelHeartbeat(tunnel);
+            _handleTunnelHeartbeat(link, tunnel);
             return false;
         case COMMAND_ID_BEARING_RESULT:
             _handleBearingResult(tunnel);
@@ -282,7 +317,7 @@ void CustomPlugin::_handleDetectorHeartbeat(const mavlink_tunnel_t& tunnel)
     detectorList()->handleDetectorHeartbeat(heartbeat);
 }
 
-void CustomPlugin::_handleTunnelHeartbeat(const mavlink_tunnel_t& tunnel)
+void CustomPlugin::_handleTunnelHeartbeat(const LinkInterface* link, const mavlink_tunnel_t& tunnel)
 {
     if (tunnel.payload_length != sizeof(Heartbeat_t)) {
         if (_controllerProtocolVersion != 0) {
@@ -331,12 +366,17 @@ void CustomPlugin::_handleTunnelHeartbeat(const mavlink_tunnel_t& tunnel)
     if (heartbeatWasLost) {
         emit protocolCompatibilityChanged();
         _sendLogLevel();   // controller may have restarted with the default level
+        _pulseLogResumeFailed = false;
     }
     _controllerHeartbeatTimer.start();
     if (_controllerStatus != heartbeat.status) {
         // A controller that restarted inside the watchdog window shows up only as a drop back to idle
         const bool restartedToIdle = heartbeat.status == HEARTBEAT_STATUS_IDLE && !heartbeatWasLost;
         _controllerStatus = (ControllerStatus)heartbeat.status;
+        _pulseLogResumeFailed = false;
+        if (_controllerStatus != ControllerStatusDetecting) {
+            _stopDetectionRequested = false;
+        }
         emit controllerStatusChanged();
         if (restartedToIdle) {
             _sendLogLevel();
@@ -361,6 +401,35 @@ void CustomPlugin::_handleTunnelHeartbeat(const mavlink_tunnel_t& tunnel)
         _sendTunnelFrame(&stop, sizeof(stop));
     }
     _setControllerCpuThrottle(heartbeat.cpu_throttle_flags, heartbeat.cpu_throttle_since_boot_flags);
+    // Every heartbeat, because after a reconnect the status stays Detecting throughout. Not for a
+    // replayed flight: its pulses are history and a log opened now could not pair with its telemetry.
+    if (!link || !link->isLogReplay()) {
+        _resumePulseLogIfNeeded();
+    }
+}
+
+void CustomPlugin::_resumePulseLogIfNeeded()
+{
+    // A disconnect closes the pulse log, and a lost Start Detection reply never opens one, yet the
+    // controller keeps detecting and every pulse would be dropped. Survey detection only: Python
+    // modes start and stop detection per slice. A start in progress opens its own log, and a
+    // requested stop must not be undone by a heartbeat sent before the controller acted on it.
+    if (isPythonMode() || _controllerStatus != ControllerStatusDetecting || _startDetectionRunning ||
+        _stopDetectionRequested || _pulseLogResumeFailed || _csvLogManager.fullPulseLogOpen() ||
+        !MultiVehicleManager::instance()->activeVehicle()) {
+        return;
+    }
+
+    qCDebug(CustomPluginLog) << "Controller is detecting with no pulse log open, starting one";
+    _csvLogManager.csvStartFullPulseLog();
+    if (!_csvLogManager.fullPulseLogOpen()) {
+        // csvStartFullPulseLog has said why; do not repeat it every heartbeat
+        _pulseLogResumeFailed = true;
+        return;
+    }
+    // A reconnected vehicle is a new Vehicle, so the disarm stop from startDetection is not wired to it
+    connect(MultiVehicleManager::instance()->activeVehicle(), &Vehicle::armedChanged, this, &CustomPlugin::_stopDetectionOnDisarmed, Qt::UniqueConnection);
+    qgcApp()->showAppMessage(tr("Detection is running but pulse logging had stopped. A new pulse log has started."));
 }
 
 void CustomPlugin::_handleUavrtPulse(Vehicle* vehicle, const mavlink_tunnel_t& tunnel)
@@ -766,13 +835,17 @@ void CustomPlugin::startDetection(void)
     connect(MultiVehicleManager::instance()->activeVehicle(), &Vehicle::armedChanged, this, &CustomPlugin::_stopDetectionOnDisarmed, Qt::UniqueConnection);
     _detectionStartRequested = true;
     _stopDetectionPending = false;
+    _stopDetectionRequested = false;
+    _startDetectionRunning = true;
 
     auto stateMachine = new CustomStateMachine("Start Detection", this);
     // An aborted start never reaches Detecting, so nothing is left to stop
     connect(stateMachine, &QStateMachine::stopped, this, [this]() {
         _detectionStartRequested = false;
         _stopDetectionPending = false;
+        _startDetectionRunning = false;
     });
+    connect(stateMachine, &QStateMachine::finished, this, [this]() { _startDetectionRunning = false; });
 
     auto startDetectionState = new StartDetectionState(stateMachine);
     auto finalState = new QFinalState(stateMachine);
@@ -789,6 +862,7 @@ void CustomPlugin::stopDetection(void)
 {
     _detectionStartRequested = false;
     _stopDetectionPending = false;
+    _stopDetectionRequested = true;
 
     // Ending the session (user or disarm) invalidates the prior; a cancelled or
     // failed rotation does not, so the retry can still start near the last estimate.
@@ -797,10 +871,14 @@ void CustomPlugin::stopDetection(void)
     if (!MultiVehicleManager::instance()->activeVehicle()) {
         // Nothing to send to, but local state must still be torn down
         _sendStopDetectionDirect();
+        // The controller was not told, so a Detecting heartbeat may resume logging
+        _stopDetectionRequested = false;
         return;
     }
 
     auto stateMachine = new CustomStateMachine("Stop Detection", this);
+    // A failed or cancelled stop leaves the controller detecting, so logging may resume
+    connect(stateMachine, &QStateMachine::stopped, this, [this]() { _stopDetectionRequested = false; });
 
     auto stopDetectionState = new StopDetectionState(stateMachine);
     auto finalState = new QFinalState(stateMachine);
@@ -992,7 +1070,7 @@ bool CustomPlugin::protocolCompatible() const
 
 void CustomPlugin::_captureScreen(void)
 {
-    QString saveFile = QString("%1/Screen-%2.jpg").arg(_csvLogManager.logSavePath(), QDateTime::currentDateTime().toString("yyyy-MM-dd-hh-mm-ss-zzz").toLocal8Bit().data());
+    QString saveFile = QString("%1/Screen-%2.jpg").arg(_csvLogManager.logSavePath(), CSVLogManager::fileTimestamp(QDateTime::currentDateTime()));
 
     qCDebug(CustomPluginLog) << "saveFile:" << saveFile;
 
