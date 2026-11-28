@@ -107,8 +107,8 @@
         },
         {
             "name": "defaultMissionItemAltitude",
-            "shortDesc": "Default altitude automatically assigned to new waypoints during mission planning.",
-            "longDesc": "This value specifies the default altitude for new items added to a mission.",
+            "shortDesc": "Default altitude automatically assigned to new mission items, survey patterns, rally points and the fence breach return point.",
+            "longDesc": "This value specifies the default altitude for new waypoints, survey, corridor scan and structure scan patterns, rally points and the GeoFence breach return point.",
             "type": "double",
             "default": 50.0,
             "min": 0.0,
@@ -250,11 +250,10 @@
         },
         {
             "name": "androidUsePosixSerial",
-            "shortDesc": "Use the device's built-in serial ports instead of USB serial devices.",
-            "longDesc": "If this option is enabled, the built-in serial ports (/dev/tty*) are used instead of USB serial devices. This requires a device which allows access to the serial ports.",
+            "shortDesc": "Makes the device's built-in serial ports available in addition to USB serial devices.",
+            "longDesc": "If this option is enabled, the built-in serial ports (/dev/tty*) are available in addition to USB serial devices. This requires a device which allows access to the serial ports. Turning the option off closes connections that use a built-in serial port.",
             "type": "bool",
             "default": false,
-            "qgcRebootRequired": true,
             "label": "Use built-in serial ports",
             "keywords": "serial,posix,uart,tty,android"
         },

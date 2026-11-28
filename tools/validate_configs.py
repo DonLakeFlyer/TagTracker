@@ -2,19 +2,26 @@
 
 from __future__ import annotations
 
-import json
+import argparse
 import re
 from datetime import date
-from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-import yaml
-from common.io import read_toml
+import _bootstrap as _bootstrap
+from common.io import read_json, read_toml
+from common.paths import REPO_ROOT
 from jsonschema import Draft7Validator
 from packaging.version import Version
+from setup.install_uv import required_version
 
-ROOT = Path(__file__).resolve().parents[1]
-GSTREAMER_BUNDLED_MINIMUM = Version("1.28.0")
+if TYPE_CHECKING:
+    from pathlib import Path
+
+# The first SDK whose iOS package is the xcframework tarball the build downloads (cmake/GStreamer/platform/IOS.cmake);
+# earlier ones were a .pkg.
+GSTREAMER_IOS_XCFRAMEWORK_SINCE = Version("1.28.8")
+UV_IMAGE_RE = re.compile(r"^COPY --from=ghcr\.io/astral-sh/uv:(\S+) ", re.MULTILINE)
+UV_IMAGE_DOCKERFILES = ("deploy/docker/Dockerfile", ".clusterfuzzlite/Dockerfile")
 
 
 def validate_build_config(config: dict[str, Any], schema: dict[str, Any]) -> list[str]:
@@ -30,30 +37,16 @@ def validate_build_config(config: dict[str, Any], schema: dict[str, Any]) -> lis
     if int(config["android"]["min_sdk"]) > int(config["android"]["platform"]):
         errors.append("android.min_sdk must not exceed android.platform")
     gst = config["gstreamer"]
-    for platform, version in gst["version"].items():
-        if Version(version) < Version(gst["version"]["minimum"]):
-            errors.append(f"gstreamer.version.{platform} must meet the minimum")
-    # Bundled SDKs are 1.28+ (GStreamerTest's floor; the iOS and Windows downloads need it).
-    # The Linux system floor stays older.
-    for platform in ("android", "ios", "macos", "windows"):
-        if Version(gst["version"][platform]) < GSTREAMER_BUNDLED_MINIMUM:
-            errors.append(
-                f"gstreamer.version.{platform} must be at least {GSTREAMER_BUNDLED_MINIMUM}"
-            )
-    if Version(gst["version"]["minimum"]) >= GSTREAMER_BUNDLED_MINIMUM:
+    if Version(gst["version"]["sdk"]) < Version(gst["version"]["minimum"]):
+        errors.append("gstreamer.version.sdk must meet the minimum")
+    if Version(gst["version"]["sdk"]) < GSTREAMER_IOS_XCFRAMEWORK_SINCE:
         errors.append(
-            f"gstreamer.version.minimum must stay below {GSTREAMER_BUNDLED_MINIMUM} for system GStreamer"
+            f"gstreamer.version.sdk must be at least {GSTREAMER_IOS_XCFRAMEWORK_SINCE}, for its iOS package"
         )
-    for platform, artifacts in {
-        "android": ("android",),
-        "windows": ("windows_msvc_x64", "windows_msvc_arm64"),
-        "macos": ("macos", "macos_devel"),
-        "ios": ("ios",),
-    }.items():
-        checksums = gst["checksums"].get(gst["version"][platform], {})
-        for artifact in artifacts:
-            if not checksums.get(artifact):
-                errors.append(f"Missing GStreamer checksum for {platform}: {artifact}")
+    pinned = gst["checksums"].get(gst["version"]["sdk"], {})
+    for package in gst["packages"]:
+        if not pinned.get(package):
+            errors.append(f"Missing GStreamer checksum: {package}")
     return errors
 
 
@@ -68,31 +61,55 @@ def validate_exception_dates(text: str, today: date) -> list[str]:
     ]
 
 
-def validate_tool_pins(root: Path) -> list[str]:
-    hooks = yaml.safe_load((root / ".pre-commit-config.yaml").read_text())["repos"]
+def validate_uv_pins(root: Path) -> list[str]:
+    """CI, install_uv.py and both Docker images install the tools/pyproject.toml required-version floor."""
+    try:
+        version = required_version(root / "tools/pyproject.toml")
+    except ValueError as error:
+        return [str(error)]
+    errors = []
+    for dockerfile in UV_IMAGE_DOCKERFILES:
+        images = UV_IMAGE_RE.findall((root / dockerfile).read_text(encoding="utf-8"))
+        if images != [version]:
+            errors.append(f"{dockerfile} must copy uv {version}, not {images}")
+    return errors
+
+
+def validate_python_pins(root: Path) -> list[str]:
+    """tools/.python-version names the Python uv installs; the floor and lint targets follow it."""
+    version = (root / "tools/.python-version").read_text(encoding="utf-8").strip()
+    if not re.fullmatch(r"3\.\d+", version):
+        return [f"tools/.python-version must name one minor version such as 3.12, not {version!r}"]
     pins = {
-        package["name"]: package["version"]
-        for package in read_toml(root / "tools/uv.lock")["package"]
-    }
-    repositories = {
-        "https://github.com/pre-commit/mirrors-clang-format": "clang-format",
-        "https://github.com/astral-sh/ruff-pre-commit": "ruff",
-        "https://github.com/RobertCraigie/pyright-python": "pyright",
+        "tools/pyproject.toml requires-python": (
+            read_toml(root / "tools/pyproject.toml")["project"]["requires-python"],
+            f">={version}",
+        ),
+        "ruff.toml target-version": (
+            read_toml(root / "ruff.toml")["target-version"],
+            f"py{version.replace('.', '')}",
+        ),
+        "pyrightconfig.json pythonVersion": (
+            read_json(root / "pyrightconfig.json")["pythonVersion"],
+            version,
+        ),
     }
     return [
-        f"{repositories[hook['repo']]} hook and uv.lock versions differ"
-        for hook in hooks
-        if hook["repo"] in repositories
-        and hook["rev"].removeprefix("v") != pins.get(repositories[hook["repo"]])
+        f"{name} must be {expected!r} to match tools/.python-version, not {actual!r}"
+        for name, (actual, expected) in pins.items()
+        if actual != expected
     ]
 
 
-def main() -> int:
-    config = json.loads((ROOT / ".github/build-config.json").read_text())
-    schema = json.loads((ROOT / ".github/build-config.schema.json").read_text())
+def main(argv: list[str] | None = None) -> int:
+    argparse.ArgumentParser(description=__doc__).parse_args(argv)
+    config = read_json(REPO_ROOT / ".github/build-config.json")
+    schema = read_json(REPO_ROOT / ".github/build-config.schema.json")
     errors = validate_build_config(config, schema)
-    errors.extend(validate_tool_pins(ROOT))
-    errors.extend(validate_exception_dates((ROOT / ".lychee.toml").read_text(), date.today()))
+    errors.extend(validate_uv_pins(REPO_ROOT))
+    errors.extend(validate_python_pins(REPO_ROOT))
+    lychee = (REPO_ROOT / "tools/configs/lychee.toml").read_text(encoding="utf-8")
+    errors.extend(validate_exception_dates(lychee, date.today()))
     for error in errors:
         print(error)
     if not errors:

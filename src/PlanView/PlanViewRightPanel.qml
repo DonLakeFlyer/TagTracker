@@ -13,35 +13,34 @@ Item {
 
     id: root
 
-    property var  _missionController: planMasterController.missionController
+    objectName: "planView_rightPanel"
+
+    /// Width of the open/close button which hangs off the left edge of the panel
+    readonly property real toggleWidth: panelOpenCloseButton.width
+
     property real _toolsMargin:       ScreenTools.defaultFontPixelWidth * 0.75
 
-    function selectNextNotReady() {
-        for (var i = 0; i < _missionController.visualItems.count; i++) {
-            var vmi = _missionController.visualItems.get(i)
-            if (vmi.readyForSaveState === VisualMissionItem.NotReadyForSaveData) {
-                _missionController.setCurrentPlanViewSeqNum(vmi.sequenceNumber, true)
-                break
-            }
-        }
+    function _openPanel() {
+        root.anchors.left = undefined
+        root.anchors.right = root.parent.right
+    }
+
+    function _closePanel() {
+        root.anchors.right = undefined
+        root.anchors.left = root.parent.right
     }
 
     QGCPalette { id: qgcPal }
 
-    Rectangle {
-        id:             rightPanelBackground
-        anchors.fill:   parent
-        color:          qgcPal.window
-        opacity:        0.85
-    }
-
-
     // Open/Close panel
     Item {
         id:                     panelOpenCloseButton
+        objectName:             "planView_rightPanelToggle"
         anchors.right:          parent.left
         anchors.verticalCenter: parent.verticalCenter
-        width:                  toggleButtonRect.width - toggleButtonRect.radius
+        // The panel has its tab pills at the top of this edge so the button sits at the bottom
+        anchors.verticalCenterOffset: parent.height / 2 - height / 2 - _toolsMargin
+        width:                  toggleButtonRect.width - toggleButtonRect.radius * 2
         height:                 toggleButtonRect.height
         clip:                   true
 
@@ -49,15 +48,18 @@ Item {
 
         Rectangle {
             id:             toggleButtonRect
-            width:          ScreenTools.defaultFontPixelWidth * 2.25
-            height:         width * 3
+            // Styled like the panel's tab pills, with the inner side tucked under the panel
+            width:          ScreenTools.defaultFontPixelHeight * 2.2
+            height:         width
             radius:         ScreenTools.defaultBorderRadius
-            color:          rightPanelBackground.color
-            opacity:        rightPanelBackground.opacity
+            color:          qgcPal.windowPanel
+            border.width:   1
+            border.color:   qgcPal.borderSubtle
 
             QGCLabel {
                 id:                 toggleButtonLabel
                 anchors.centerIn:   parent
+                anchors.horizontalCenterOffset: -toggleButtonRect.radius
                 text:               panelOpenCloseButton._expanded ? ">" : "<"
                 color:              qgcPal.textPrimary
             }
@@ -69,13 +71,9 @@ Item {
 
             onClicked: {
                 if (panelOpenCloseButton._expanded) {
-                    // Close panel
-                    root.anchors.right = undefined
-                    root.anchors.left = root.parent.right
+                    root._closePanel()
                 } else {
-                    // Open panel
-                    root.anchors.left = undefined
-                    root.anchors.right = root.parent.right
+                    root._openPanel()
                 }
             }
         }
@@ -84,15 +82,14 @@ Item {
     //-------------------------------------------------------
     // Right Panel Controls
     Item {
-        anchors.fill: rightPanelBackground
+        anchors.fill: parent
 
         DeadMouseArea {
             anchors.fill:   parent
         }
 
-        PlanTreeView {
-            id:                     planTreeView
-            objectName:             "planView_planTree"
+        PlanPanel {
+            id:                     planPanel
             anchors.fill:           parent
             editorMap:              root.editorMap
             planMasterController:   root.planMasterController
@@ -100,12 +97,9 @@ Item {
         }
     }
 
-    function selectLayer(nodeType) {
-        // Ensure panel is open
-        if (!panelOpenCloseButton._expanded) {
-            root.anchors.left = undefined
-            root.anchors.right = root.parent.right
-        }
-        planTreeView.selectLayer(nodeType)
+    /// Called when the user picks a mission item on the map
+    function showItemInspector() {
+        _openPanel()
+        planPanel.showItemInspector()
     }
 }

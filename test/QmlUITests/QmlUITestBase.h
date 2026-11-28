@@ -51,6 +51,8 @@ protected slots:
         _verifyFileDialogTestHookConsumed();
         stopUI();
         _qmlUrlOverrides.clear();
+        _restoreUseGeoMapPlanEngine();
+        _resetFlyViewGeoMapCameraView();
         UnitTest::cleanup();
     }
 
@@ -64,6 +66,10 @@ protected:
     /// Makes the next startUI() load \a replacement wherever the UI loads \a original, so a test can stand in
     /// for a QML file which custom builds override. Overrides are cleared after each test.
     void overrideQmlFile(const QUrl& original, const QUrl& replacement);
+
+    /// Selects the GeoMap engine (true) or the QtLocation map (false) for the Plan View map on the next startUI().
+    /// The setting is restored after each test because settings Facts are not reset between test functions.
+    void setUseGeoMapPlanEngine(bool use);
 
     /// Close the QML window and wait for it to settle.
     void closeUIWindow();
@@ -224,6 +230,11 @@ protected:
 private:
     QHash<QUrl, QUrl> _qmlUrlOverrides;
     std::unique_ptr<QQmlAbstractUrlInterceptor> _qmlUrlInterceptor;
+    std::optional<bool> _savedUseGeoMapPlanEngine;
+
+    void _restoreUseGeoMapPlanEngine();
+    void _resetFlyViewGeoMapCameraView();
+    void _setUseGeoMapPlanEngineFact(bool use);
 
     /// Shared implementation for the verify* helpers: find the visible item,
     /// guard against the property not existing (an invalid QVariant silently

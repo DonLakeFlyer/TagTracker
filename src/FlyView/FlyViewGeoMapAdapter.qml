@@ -33,109 +33,86 @@ Item {
     property real chromeBottomMargin: 0  // Map overlays on the bottom left stay above this
     property string mapName
 
-    // Writable center (contract parity with FlyViewMap): assignments recentre
-    // the camera; the camera Connections below keeps it tracking afterwards
-    property var center
-    readonly property real zoomLevel: {
-        // Viewport/FOV referenced so the invokable re-evaluates on resize
-        geoMapControl.camera.viewportSize
-        geoMapControl.camera.verticalFieldOfView
-        return geoMapControl.camera.zoomLevelForDistance(geoMapControl.camera.distance)
-    }
-    readonly property bool isSatelliteMap: _mapTypeSetting.indexOf("Satellite") > -1 || _mapTypeSetting.indexOf("Hybrid") > -1
+    // The mapControl contract (center, zoomLevel, ...) is implemented by the map itself, see GeoMapView
+    property alias center: geoMapControl.center
+    property alias zoomLevel: geoMapControl.zoomLevel
+    property alias isSatelliteMap: geoMapControl.isSatelliteMap
     property alias pinchZoomDisabledByVirtualJoysticks: geoMapControl.pinchZoomDisabledByVirtualJoysticks
 
     // Escape hatch for GeoMap-specific chrome/controls
     readonly property var geoMap: geoMapControl
 
-    readonly property string _mapTypeSetting: QGroundControl.settingsManager.flightMapSettings.mapType.rawValue
+    /// How long the camera mode, heading and tilt must be unchanged before they are saved. They change
+    /// every frame of a gesture or animation; the delay matches the one for the shared map position and zoom.
+    readonly property int cameraViewSaveDelayMs: 1000
 
     // PiP analog of FlyViewMap._adjustMapZoomForPipMode: pull the camera back
     // 3 zoom levels in the small window for situational context; the swap-back
-    // resize re-applies the shared saved zoom. PiP is also too small for a useful
+    // re-applies the shared saved zoom. PiP is also too small for a useful
     // 3D view, so force 2D and restore the previous camera mode with it.
     property int _fullViewCameraMode: GeoMapCamera.Mode2D
 
+    readonly property var _flyViewSettings: QGroundControl.settingsManager.flyViewSettings
+
+    function _saveCameraView() {
+        const camera = geoMapControl.camera
+        _flyViewSettings.geoMapCameraMode.rawValue = camera.mode
+        _flyViewSettings.geoMapCameraHeading.rawValue = camera.heading
+        _flyViewSettings.geoMapCameraTilt.rawValue = camera.tilt
+    }
+
+    function _scheduleCameraViewSave() {
+        // Closing disconnects the vehicles, and a vehicle's video going away swaps the map out of PiP:
+        // not a view the user chose
+        if (!pipMode && !mainWindow._forceClose) {
+            cameraViewSaveTimer.restart()
+        }
+    }
+
+    // Saves a pending change now, at the pose its animations are heading for
+    function _flushCameraViewSave() {
+        if (cameraViewSaveTimer.running) {
+            cameraViewSaveTimer.stop()
+            geoMapControl.completeCameraAnimations()
+            _saveCameraView()
+        }
+    }
+
     onPipModeChanged: {
         const camera = geoMapControl.camera
+        // Pinned for the zoom change below, which must not be saved as the shared zoom, whichever
+        // of this handler and the sharedZoom binding runs first
+        geoMapControl.sharedZoom = !pipMode
         if (pipMode) {
+            // The forced PiP view below is never saved: keep the full view the user is leaving
+            _flushCameraViewSave()
             _fullViewCameraMode = camera.mode
             camera.mode = GeoMapCamera.Mode2D
             camera.distance = camera.distanceForZoomLevel(camera.zoomLevelForDistance(camera.distance) - 3)
         } else {
             camera.mode = _fullViewCameraMode
+            // Covers a heading changed in PiP, which the mode switch alone would not save
+            _scheduleCameraViewSave()
         }
-    }
-
-    // Map view shared with Plan view and persisted across restarts, as
-    // FlyViewMap does via QGroundControl.flightMapPosition/flightMapZoom
-    property bool _applyingSavedZoom: false
-
-    function _restoreSavedMapView() {
-        geoMapControl.camera.center = QGroundControl.flightMapPosition
-        _applySavedZoom()
-    }
-
-    // Zoom level -> distance depends on the viewport size, so this also runs on
-    // every resize: the zoom level is kept, as FlyViewMap does. PiP keeps its own zoom.
-    function _applySavedZoom() {
-        const camera = geoMapControl.camera
-        if (pipMode || camera.viewportSize.width <= 0 || camera.viewportSize.height <= 0) {
-            return
-        }
-        _applyingSavedZoom = true
-        camera.distance = camera.distanceForZoomLevel(QGroundControl.flightMapZoom)
-        _applyingSavedZoom = false
-    }
-
-    // Only the full-view zoom is saved: PiP distance changes are not
-    function _onCameraDistanceChanged() {
-        if (_applyingSavedZoom || !visible || pipMode) {
-            return
-        }
-        const camera = geoMapControl.camera
-        QGroundControl.flightMapZoom = camera.zoomLevelForDistance(camera.distance)
-    }
-
-    onVisibleChanged: {
-        if (visible) {
-            _restoreSavedMapView()
-        }
-    }
-
-    // Breaks the center <-> camera.center cycle: camera moves echo into
-    // center via the Connections below and must not be written back
-    property bool _echoingCameraCenter: false
-
-    onCenterChanged: {
-        if (_echoingCameraCenter || !center || !center.isValid) {
-            return
-        }
-        geoMapControl.camera.center = center
-    }
-
-    // Screen point -> coordinate of the rendered terrain surface under it
-    // (clipToViewPort accepted for signature parity, screen points are
-    // always inside the viewport for the fly view use cases)
-    function toCoordinate(point, clipToViewPort) {
-        return geoMapControl.surfaceCoordinateAt(point)
-    }
-
-    // Geographic coordinate -> screen point; invalid/behind-camera projects
-    // to an off-screen point so distance math degrades instead of throwing
-    function fromCoordinate(coordinate, clipToViewPort) {
-        const screenPos = geoMapControl.scene.screenPositionFor(coordinate)
-        return (screenPos === undefined) ? Qt.point(-1, -1) : screenPos
+        geoMapControl.sharedZoom = Qt.binding(() => !root.pipMode)
     }
 
     // MapFitFunctions contract (FlightMap.setVisibleRegion parity)
     function setVisibleRegion(region) {
-        geoMapControl.fitToRegion(region)
+        geoMapControl.setVisibleRegion(region)
         // PiP zoom is otherwise never shared: save the fit so the swap back keeps it (FlyViewMap parity)
         if (pipMode && visible) {
             const camera = geoMapControl.camera
             QGroundControl.flightMapZoom = camera.zoomLevelForDistance(camera.distance)
         }
+    }
+
+    function toCoordinate(point, clipToViewPort) {
+        return geoMapControl.toCoordinate(point, clipToViewPort)
+    }
+
+    function fromCoordinate(coordinate, clipToViewPort) {
+        return geoMapControl.fromCoordinate(coordinate, clipToViewPort)
     }
 
     FlyViewGeoMap {
@@ -144,8 +121,9 @@ Item {
         followViewportRect: root.viewportRect
         followOccluders: root.occluders
 
+        sharedZoom: !root.pipMode
         // The PiP window is too small for free camera panning to be useful
-        keepVehicleCentered: root.pipMode || QGroundControl.settingsManager.flyViewSettings.keepMapCenteredOnVehicle.rawValue
+        keepVehicleCentered: root.pipMode || root._flyViewSettings.keepMapCenteredOnVehicle.rawValue
 
         // Guided-action popup on click (FlyViewMap.onMapClicked parity).
         // Allowed at any tilt: toCoordinate picks the rendered terrain
@@ -218,32 +196,41 @@ Item {
         }
     }
 
+    Timer {
+        id: cameraViewSaveTimer
+        interval: root.cameraViewSaveDelayMs
+        onTriggered: root._saveCameraView()
+    }
+
     Connections {
         target: geoMapControl.camera
 
-        function onCenterChanged() {
-            root._echoingCameraCenter = true
-            root.center = geoMapControl.camera.center
-            root._echoingCameraCenter = false
-            // Hidden: don't overwrite the position another view is sharing
-            if (root.visible) {
-                QGroundControl.flightMapPosition = geoMapControl.camera.center
-            }
+        function onModeChanged() {
+            root._scheduleCameraViewSave()
         }
 
-        function onDistanceChanged() {
-            root._onCameraDistanceChanged()
+        function onHeadingChanged() {
+            root._scheduleCameraViewSave()
         }
 
-        function onViewportSizeChanged() {
-            root._applySavedZoom()
+        function onTiltChanged() {
+            root._scheduleCameraViewSave()
         }
     }
 
     Component.onCompleted: {
-        _restoreSavedMapView()
-        _echoingCameraCenter = true
-        center = geoMapControl.camera.center
-        _echoingCameraCenter = false
+        // An unknown stored mode falls back to 2D, as in restoreCameraView
+        const mode = (_flyViewSettings.geoMapCameraMode.rawValue === GeoMapCamera.Mode3D)
+                     ? GeoMapCamera.Mode3D : GeoMapCamera.Mode2D
+        const heading = _flyViewSettings.geoMapCameraHeading.rawValue
+        if (pipMode) {
+            // Starting in PiP, which shows its own 2D view: the saved mode applies on the swap to the full view
+            _fullViewCameraMode = mode
+            geoMapControl.restoreCameraView(GeoMapCamera.Mode2D, heading, 0)
+        } else {
+            geoMapControl.restoreCameraView(mode, heading, _flyViewSettings.geoMapCameraTilt.rawValue)
+        }
     }
+
+    Component.onDestruction: _flushCameraViewSave()
 }

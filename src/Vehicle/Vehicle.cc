@@ -24,6 +24,7 @@
 #include "LinkManager.h"
 #include "MAVLinkEventManager.h"
 #include "MAVLinkLogManager.h"
+#include "MAVLinkMessageInfo.h"
 #include "MAVLinkProtocol.h"
 #include "MAVLinkStreamConfig.h"
 #include "MavCommandQueue.h"
@@ -77,7 +78,6 @@
 #include "VehicleTemperatureFactGroup.h"
 #include "VehicleVibrationFactGroup.h"
 #include "VehicleWindFactGroup.h"
-#include "VideoManager.h"
 #include "VideoSettings.h"
 
 #ifdef QT_DEBUG
@@ -135,12 +135,6 @@ Vehicle::Vehicle(LinkInterface* link, quint32 vehicleId, int defaultComponentId,
     connect(MultiVehicleManager::instance(), &MultiVehicleManager::parameterReadyVehicleAvailableChanged, this, &Vehicle::_vehicleParamLoaded);
 
     _commonInit(link);
-
-    // Set video stream to udp if running ArduSub and Video is disabled
-    if (sub() && SettingsManager::instance()->videoSettings()->videoSource()->rawValue() == VideoSettings::videoDisabled) {
-        SettingsManager::instance()->videoSettings()->videoSource()->setRawValue(VideoSettings::videoSourceUDPH264);
-        SettingsManager::instance()->videoSettings()->lowLatencyMode()->setRawValue(true);
-    }
 
     _autopilotPlugin = _firmwarePlugin->autopilotPlugin(this);
     _autopilotPlugin->setParent(this);
@@ -1265,11 +1259,6 @@ void Vehicle::_updateArmed(bool armed)
         } else {
             _trajectoryPoints->stop();
             _flightTimerStop();
-            // Also handle Video Streaming
-            if(SettingsManager::instance()->videoSettings()->disableWhenDisarmed()->rawValue().toBool()) {
-                SettingsManager::instance()->videoSettings()->streamEnabled()->setRawValue(false);
-                VideoManager::instance()->stopVideo();
-            }
         }
     }
 }
@@ -1613,7 +1602,7 @@ void Vehicle::_sendMessageMultipleNext()
 {
     if (_nextSendMessageMultipleIndex < _sendMessageMultipleList.count()) {
         uint32_t msgId = _sendMessageMultipleList[_nextSendMessageMultipleIndex].message.msgid;
-        const mavlink_message_info_t* info = mavlink_get_message_info_by_id(msgId);
+        const mavlink_message_info_t* info = MAVLinkMessageInfo::byId(msgId);
         QString msgName = info ? info->name : QString::number(msgId);
         qCDebug(VehicleLog) << "_sendMessageMultipleNext:" << msgName;
 
@@ -2312,6 +2301,12 @@ void Vehicle::requestMessage(RequestMessageResultHandler resultHandler, void* re
     _reqMsgCoord->requestMessage(resultHandler, resultHandlerData, compId, messageId, param1, param2, param3, param4, param5);
 }
 
+void Vehicle::cancelRequestMessage(void* resultHandlerData)
+{
+    if (_reqMsgCoord) {
+        _reqMsgCoord->cancelRequests(resultHandlerData);
+    }
+}
 
 void Vehicle::setPrearmError(const QString& prearmError)
 {
@@ -2889,7 +2884,7 @@ QString Vehicle::_formatMavCommand(MAV_CMD command, float param1)
     QString commandName = MissionCommandTree::instance()->rawName(command);
 
     if (command == MAV_CMD_REQUEST_MESSAGE && param1 > 0) {
-        const mavlink_message_info_t* info = mavlink_get_message_info_by_id(static_cast<uint32_t>(param1));
+        const mavlink_message_info_t* info = MAVLinkMessageInfo::byId(static_cast<uint32_t>(param1));
         QString param1Str = info ? QString("%1(%2)").arg(param1).arg(info->name) : QString::number(param1);
         return QString("%1: %2").arg(commandName).arg(param1Str);
     }
@@ -3520,6 +3515,13 @@ void Vehicle::_textMessageReceived(MAV_COMPONENT componentid, MAV_SEVERITY sever
         return;
     }
 
+    // PX4 calibration messages drive the calibration UI through textMessageReceived. Keep them out of the spoken
+    // alerts and the vehicle messages, which would otherwise fill with progress text and pop up the critical ones.
+    if (px4Firmware() && text.startsWith(QStringLiteral("[cal]"))) {
+        emit textMessageReceived(id(), componentid, severity, text, description);
+        return;
+    }
+
     bool skipSpoken = false;
     const bool ardupilotPrearm = text.startsWith(QStringLiteral("PreArm"));
     const bool px4Prearm = text.startsWith(QStringLiteral("preflight"), Qt::CaseInsensitive) && (severity >= MAV_SEVERITY::MAV_SEVERITY_CRITICAL);
@@ -3552,6 +3554,7 @@ void Vehicle::_textMessageReceived(MAV_COMPONENT componentid, MAV_SEVERITY sever
     }
 
     emit textMessageReceived(id(), componentid, severity, text, description);
+
     m_statusTextHandler->handleHTMLEscapedTextMessage(componentid, severity, text.toHtmlEscaped(), description);
 }
 

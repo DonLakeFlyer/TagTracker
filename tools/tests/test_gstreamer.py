@@ -9,11 +9,11 @@ from typing import TYPE_CHECKING
 
 import pytest
 from common.gstreamer import (
-    PLATFORM_PACKAGES,
     mirror_url,
     package_filename,
     package_url,
     pinned_checksum,
+    platform_packages,
     release_index_url,
 )
 
@@ -22,7 +22,7 @@ from ._helpers import REPO_ROOT
 if TYPE_CHECKING:
     from pathlib import Path
 
-PACKAGES = [package for packages in PLATFORM_PACKAGES.values() for package in packages]
+PACKAGES = [package for packages in platform_packages().values() for package in packages]
 
 
 def test_package_urls() -> None:
@@ -38,6 +38,10 @@ def test_package_urls() -> None:
         "gstreamer-1.0-msvc-x86_64-1.28.4.exe"
     )
     assert release_index_url("ios") == "https://gstreamer.freedesktop.org/data/pkg/ios/"
+
+
+def test_ios_package_is_the_xcframework_tarball() -> None:
+    assert package_filename("ios", "1.28.8") == "gstreamer-1.28.8-xcframework.tar.xz"
 
 
 @pytest.mark.parametrize(
@@ -59,13 +63,15 @@ def test_pinned_checksum(tmp_path: Path) -> None:
 
 @pytest.mark.skipif(shutil.which("cmake") is None, reason="cmake is not installed")
 def test_layout_matches_cmake(tmp_path: Path) -> None:
-    """The configure-time download (cmake/GStreamer/Download.cmake) must fetch the same files."""
+    """The configure-time download (cmake/GStreamer/Packages.cmake) reads the table the same way."""
+    version = "1.28.8"
     script = tmp_path / "urls.cmake"
     script.write_text(
-        f'include("{REPO_ROOT}/cmake/GStreamer/Download.cmake")\n'
+        f'file(READ "{REPO_ROOT}/.github/build-config.json" QGC_BUILD_CONFIG_CONTENT)\n'
+        f'include("{REPO_ROOT}/cmake/GStreamer/Packages.cmake")\n'
         f"foreach(_package IN ITEMS {' '.join(PACKAGES)})\n"
-        "    gstreamer_get_package_url(${_package} 1.28.4 _url)\n"
-        "    gstreamer_get_s3_mirror_url(${_package} 1.28.4 _mirror)\n"
+        f"    qgc_gst_get_package_url(${{_package}} {version} _url)\n"
+        f"    qgc_gst_get_s3_mirror_url(${{_package}} {version} _mirror)\n"
         '    message(STATUS "${_package} ${_url} ${_mirror}")\n'
         "endforeach()\n"
     )
@@ -75,6 +81,6 @@ def test_layout_matches_cmake(tmp_path: Path) -> None:
 
     cmake_urls = [line.split()[1:] for line in result.stdout.splitlines()]
     assert cmake_urls == [
-        [package, package_url(package, "1.28.4"), mirror_url(package, "1.28.4")]
+        [package, package_url(package, version), mirror_url(package, version)]
         for package in PACKAGES
     ]

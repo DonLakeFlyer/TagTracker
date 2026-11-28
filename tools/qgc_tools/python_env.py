@@ -4,18 +4,18 @@ from __future__ import annotations
 
 import importlib.metadata
 import os
-import shutil
-import subprocess
+import platform
 import sys
 from pathlib import Path
 
 from common.io import read_toml
-from common.proc import run_with_retry
+from common.paths import TOOLS_DIR
+from common.proc import require_tools, run_with_retry
 
 
 def project_path() -> Path:
     override = os.environ.get("QGC_TOOLS_PROJECT")
-    return Path(override).resolve() if override else Path(__file__).resolve().parents[1]
+    return Path(override).resolve() if override else TOOLS_DIR
 
 
 def environment_path() -> Path:
@@ -31,12 +31,9 @@ def executable(name: str, environment: Path | None = None) -> Path:
 
 
 def require_uv() -> str:
-    uv = shutil.which("uv")
-    if not uv:
-        raise FileNotFoundError(
-            "uv is required. Install it from https://docs.astral.sh/uv/getting-started/installation/"
-        )
-    return uv
+    return require_tools(
+        "uv", hint="Install it from https://docs.astral.sh/uv/getting-started/installation/"
+    )["uv"]
 
 
 def package_groups() -> dict[str, list[str]]:
@@ -75,10 +72,14 @@ def requirements_for(group_spec: str) -> list[str]:
 def check_requirements(requirements: list[str]) -> int:
     try:
         from packaging.requirements import Requirement
+        from packaging.specifiers import SpecifierSet
     except ImportError:
         print("Missing packaging; synchronize the scripts group first", file=sys.stderr)
         return 1
     failures = []
+    requires_python = read_toml(project_path() / "pyproject.toml")["project"]["requires-python"]
+    if not SpecifierSet(requires_python).contains(platform.python_version(), prereleases=True):
+        failures.append(f"Python {platform.python_version()} does not satisfy {requires_python}")
     for value in requirements:
         requirement = Requirement(value)
         if requirement.marker and not requirement.marker.evaluate():
@@ -105,9 +106,12 @@ def sync_groups(
     dry_run: bool = False,
     python: str | None = None,
 ) -> Path:
-    """Add locked groups; removal requires an explicit profile replacement."""
+    """Add locked groups; removal requires an explicit profile replacement.
+
+    Without *python*, uv takes the version from the project's ``.python-version`` and rebuilds an
+    environment created with another one.
+    """
     target = (environment or environment_path()).resolve()
-    interpreter = executable("python", target)
     command = [
         require_uv(),
         "sync",
@@ -117,7 +121,6 @@ def sync_groups(
         "--no-default-groups",
         "--no-install-project",
     ]
-    python = python or (str(interpreter) if interpreter.exists() else None)
     if python:
         command.extend(["--python", python])
     if not replace:
@@ -139,16 +142,10 @@ def sync_groups(
     return target
 
 
-def tool_command(name: str, group: str, *, source: str = "") -> list[str]:
-    """Use the locked tool, or an explicitly isolated caller-validated override."""
-    if source:
-        return [require_uv(), "tool", "run", "--isolated", "--from", source, name]
+def tool_command(name: str, group: str) -> list[str]:
+    """Return the locked tool's executable after syncing its dependency group."""
     target = sync_groups(group)
     tool = executable(name, target)
     if not tool.is_file():
         raise FileNotFoundError(f"{name} is missing after syncing {group}: {tool}")
     return [str(tool)]
-
-
-def run_tool(name: str, group: str, args: list[str]) -> int:
-    return subprocess.run([*tool_command(name, group), *args], check=False).returncode

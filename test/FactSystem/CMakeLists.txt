@@ -35,7 +35,7 @@ target_sources(
         ParameterMetaDataTestHelper.h
 )
 
-target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_include_directories(QGCUnitTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 
 add_qgc_test(APMParameterMetaDataTest LABELS Unit RESOURCE_LOCK TempFiles)
 add_qgc_test(FactControlsUnitsTest LABELS Unit)
@@ -48,4 +48,10 @@ add_qgc_test(FactTest LABELS Unit)
 add_qgc_test(HashCheckTest LABELS Integration Vehicle TIMEOUT ${QGC_TEST_TIMEOUT_EXTENDED})
 add_qgc_test(LabelledFactBrowseTest LABELS Unit)
 add_qgc_test(ParameterEditorControllerTest LABELS Integration Vehicle)
-add_qgc_test(ParameterManagerTest LABELS Integration Vehicle TIMEOUT ${QGC_TEST_TIMEOUT_EXTENDED} SERIAL)
+add_qgc_test(
+    ParameterManagerTest
+    LABELS Integration Vehicle
+    TIMEOUT ${QGC_TEST_TIMEOUT_EXTENDED}
+    SERIAL
+    SHARDS 3
+)

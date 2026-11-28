@@ -86,7 +86,7 @@ void PythonCaptureAtSliceState::_buildStates(uint32_t collectionId, uint32_t sli
 
     // Transitions
     announceRotateState->addTransition      (announceRotateState,           &SayState::advance,               rotateCommandState);
-    rotateCommandState->addTransition       (rotateCommandState,            &SendMavlinkCommandState::success,          waitForHeadingState);
+    rotateCommandState->addTransition       (rotateCommandState,            &SendMavlinkCommandState::advance,          waitForHeadingState);
     waitForHeadingState->addTransition      (waitForHeadingState,           &FactWaitForValueTarget::success,           settleHeadingState);
     settleHeadingState->addTransition       (settleHeadingState,            &HeadingSettleState::settled,               startSliceState);
     startSliceState->addTransition          (startSliceState,               &SendTunnelCommandState::commandSucceeded,  waitForDetectionResultState);

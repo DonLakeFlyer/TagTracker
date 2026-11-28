@@ -7,6 +7,7 @@ import QtQuick.Dialogs
 import QGroundControl
 import QGroundControl.Controls
 import QGroundControl.FactControls
+import QGroundControl.VideoManager
 
 Rectangle {
     id: photoVideoControl
@@ -25,6 +26,8 @@ Rectangle {
     property bool _cameraInVideoMode: !_cameraInPhotoMode
     property bool _videoCaptureIdle: _camera.captureVideoState === MavlinkCameraControlInterface.CaptureVideoStateIdle
     property bool _photoCaptureIdle: _camera.capturePhotosState === MavlinkCameraControlInterface.CapturePhotosStateIdle
+    // The thermal stream on display may belong to another camera of the vehicle than the current one.
+    property bool _thermalShown: QGroundControl.videoManager.hasThermal
 
     QGCPalette { id: qgcPal; colorGroupEnabled: enabled }
 
@@ -68,7 +71,7 @@ Rectangle {
             QGCLabel {
                 Layout.alignment: Qt.AlignHCenter
                 text: _camera.modelName
-                visible: _cameraManager.cameras.length > 1
+                visible: _cameraManager.cameras.count > 1
             }
 
             // Photo/Video Mode Selector
@@ -298,24 +301,28 @@ Rectangle {
 
             //-- Status Information
             ColumnLayout {
+                id: statusInfo
+
+                // Not the labels' own visible: under a hidden parent it reads false, and the column would stay hidden.
+                readonly property bool _storageReady: _camera.storageStatus === MavlinkCameraControlInterface.STORAGE_READY
+                readonly property bool _batteryReported: _camera.batteryRemaining >= 0
+
                 Layout.alignment: Qt.AlignHCenter
                 spacing: 0
-                visible: storageStatus.visible || batteryStatus.visible
+                visible: _storageReady || _batteryReported
 
                 QGCLabel {
-                    id: storageStatus
                     Layout.alignment: Qt.AlignHCenter
                     text: qsTr("Free: ") + _camera.storageFreeStr
                     font.pointSize: ScreenTools.defaultFontPointSize
-                    visible: _camera.storageStatus === MavlinkCameraControlInterface.STORAGE_READY
+                    visible: statusInfo._storageReady
                 }
 
                 QGCLabel {
-                    id: batteryStatus
                     Layout.alignment: Qt.AlignHCenter
                     text: qsTr("Battery: ") + _camera.batteryRemainingStr
                     font.pointSize: ScreenTools.defaultFontPointSize
-                    visible: _camera.batteryRemaining >= 0
+                    visible: statusInfo._batteryReported
                 }
             }
 
@@ -394,7 +401,6 @@ Rectangle {
                 property bool _multipleMavlinkCameras: _cameraManager.cameras.count > 1
                 property bool _multipleMavlinkCameraStreams: _camera.streamLabels.length > 1
                 property bool _cameraStorageSupported: _camera.storageStatus !== MavlinkCameraControlInterface.STORAGE_NOT_SUPPORTED
-                property var _videoSettings: QGroundControl.settingsManager.videoSettings
 
                 ColumnLayout {
                     spacing: _margins
@@ -404,7 +410,7 @@ Rectangle {
                         flow: GridLayout.TopToBottom
                         rows: dynamicRows + _camera.activeSettings.length
 
-                        property int dynamicRows: 10
+                        property int dynamicRows: 8
 
                         // First column
                         QGCLabel {
@@ -421,13 +427,13 @@ Rectangle {
 
                         QGCLabel {
                             text: qsTr("Thermal View Mode")
-                            visible: _camera.thermalStreamInstance
+                            visible: _thermalShown
                             onVisibleChanged: gridLayout.dynamicRows += visible ? 1 : -1
                         }
 
                         QGCLabel {
                             text: qsTr("Blend Opacity")
-                            visible: _camera.thermalStreamInstance && _camera.thermalMode === MavlinkCameraControlInterface.THERMAL_BLEND
+                            visible: _thermalShown && _camera.thermalMode === MavlinkCameraControlInterface.THERMAL_BLEND
                             onVisibleChanged: gridLayout.dynamicRows += visible ? 1 : -1
                         }
 
@@ -449,18 +455,6 @@ Rectangle {
                         QGCLabel {
                             text: qsTr("Photo Interval (seconds)")
                             visible: _camera.capturesPhotos && _camera.photoCaptureMode === MavlinkCameraControlInterface.PHOTO_CAPTURE_TIMELAPSE
-                            onVisibleChanged: gridLayout.dynamicRows += visible ? 1 : -1
-                        }
-
-                        QGCLabel {
-                            text: qsTr("Video Grid Lines")
-                            visible: _camera.hasVideoStream
-                            onVisibleChanged: gridLayout.dynamicRows += visible ? 1 : -1
-                        }
-
-                        QGCLabel {
-                            text: qsTr("Video Screen Fit")
-                            visible: _camera.hasVideoStream
                             onVisibleChanged: gridLayout.dynamicRows += visible ? 1 : -1
                         }
 
@@ -499,7 +493,7 @@ Rectangle {
                             sizeToContents: true
                             model: [ qsTr("Off"), qsTr("Blend"), qsTr("Full"), qsTr("Picture In Picture") ]
                             currentIndex: _camera.thermalMode
-                            visible: _camera.thermalStreamInstance
+                            visible: _thermalShown
                             onActivated: (index) => { _camera.thermalMode = index }
                         }
 
@@ -509,7 +503,7 @@ Rectangle {
                             from: 0
                             value: _camera.thermalOpacity
                             live: true
-                            visible: _camera.thermalStreamInstance && _camera.thermalMode === MavlinkCameraControlInterface.THERMAL_BLEND
+                            visible: _thermalShown && _camera.thermalMode === MavlinkCameraControlInterface.THERMAL_BLEND
                             onValueChanged: _camera.thermalOpacity = value
                         }
 
@@ -594,20 +588,6 @@ Rectangle {
                             onValueChanged: _camera.photoLapse = value
                         }
 
-                        QGCCheckBoxSlider {
-                            checked: _videoSettings.gridLines.rawValue
-                            visible: _camera.hasVideoStream
-                            onClicked: _videoSettings.gridLines.rawValue = checked ? 1 : 0
-                        }
-
-                        FactComboBox {
-                            Layout.fillWidth: true
-                            sizeToContents: true
-                            fact: _videoSettings.videoFit
-                            indexModel: false
-                            visible: _camera.hasVideoStream
-                        }
-
                         QGCButton {
                             Layout.fillWidth: true
                             text: qsTr("Reset")
@@ -656,6 +636,10 @@ Rectangle {
                                 }
                             }
                         }
+                    }
+
+                    VideoDisplaySettingsGroup {
+                        visible: _camera.hasVideoStream
                     }
                 }
             }

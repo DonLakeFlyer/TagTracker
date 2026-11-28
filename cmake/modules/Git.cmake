@@ -70,25 +70,6 @@ set_property(
     PROPERTY CMAKE_CONFIGURE_DEPENDS ${_qgc_git_configure_dependencies}
 )
 
-# Optionally update submodules during configuration
-if(GIT_SUBMODULE)
-    message(STATUS "Updating Git submodules...")
-    execute_process(
-        COMMAND "${GIT_EXECUTABLE}" submodule update --init --recursive
-        WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
-        RESULT_VARIABLE GIT_SUBMODULE_RESULT
-        OUTPUT_VARIABLE GIT_SUBMODULE_OUTPUT
-        ERROR_VARIABLE GIT_SUBMODULE_ERROR
-        OUTPUT_STRIP_TRAILING_WHITESPACE
-    )
-    if(NOT GIT_SUBMODULE_RESULT EQUAL 0)
-        include(CMakePrintHelpers)
-        cmake_print_variables(GIT_SUBMODULE_RESULT GIT_SUBMODULE_OUTPUT GIT_SUBMODULE_ERROR)
-        message(FATAL_ERROR "QGC: Git submodule update failed with code ${GIT_SUBMODULE_RESULT}")
-    endif()
-    message(STATUS "Git submodules updated successfully")
-endif()
-
 # ----------------------------------------------------------------------------
 # Extract Git Branch and Commit Hash
 # ----------------------------------------------------------------------------
@@ -130,8 +111,11 @@ endif()
 # ----------------------------------------------------------------------------
 # Extract Version String from Git Tags
 # ----------------------------------------------------------------------------
+# Only tags that can name a version count. CI moves the `daily` tag of its rolling release along
+# master, where it is nearer than the vX.Y.Z-dev marker and would otherwise be described.
+set(_qgc_version_tags --match "v[0-9]*" --match "[0-9]*")
 execute_process(
-    COMMAND "${GIT_EXECUTABLE}" describe --always --tags
+    COMMAND "${GIT_EXECUTABLE}" describe --always --tags ${_qgc_version_tags}
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
     OUTPUT_VARIABLE QGC_APP_VERSION_STR
     OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET
@@ -153,7 +137,7 @@ endif()
 # Extract Clean Version Tag
 # ----------------------------------------------------------------------------
 execute_process(
-    COMMAND "${GIT_EXECUTABLE}" describe --always --tags --abbrev=0
+    COMMAND "${GIT_EXECUTABLE}" describe --always --tags --abbrev=0 ${_qgc_version_tags}
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
     OUTPUT_VARIABLE QGC_APP_VERSION
     OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET

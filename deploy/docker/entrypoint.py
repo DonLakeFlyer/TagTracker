@@ -60,7 +60,7 @@ def compiler_fingerprint() -> str:
 def initialize_caches(source: Path) -> None:
     os.environ.update(
         {
-            "CCACHE_DIR": str(source / ".ccache"),
+            "CCACHE_DIR": str(source / ".cache/ccache"),
             "CCACHE_BASEDIR": str(source),
             "CCACHE_CONFIGPATH": str(source / "tools/configs/ccache.conf"),
             "MOCCACHE_DIR": str(source / ".cache/moccache"),
@@ -72,7 +72,9 @@ def initialize_caches(source: Path) -> None:
         Path(os.environ[name]).mkdir(parents=True, exist_ok=True)
     if shutil.which("ccache"):
         subprocess.run(["ccache", "--zero-stats"], check=True)
-    subprocess.run([sys.executable, str(source / "tools/moccache.py"), "--zero-stats"], check=True)
+    subprocess.run(
+        [sys.executable, str(source / "tools/moccache_launcher.py"), "--zero-stats"], check=True
+    )
 
 
 def write_performance_report(
@@ -91,7 +93,7 @@ def write_performance_report(
             "moccache",
             [
                 sys.executable,
-                str(source / "tools/moccache.py"),
+                str(source / "tools/moccache_launcher.py"),
                 "--show-stats",
                 "--build-dir",
                 str(output),
@@ -187,6 +189,9 @@ def build(build_type: str, timings: dict[str, float] | None = None) -> None:
         else:
             # preset-exception: Linux has no platform-specific MinSizeRel preset.
             configure = ["qt-cmake", *common, "-G", "Ninja", f"-DCMAKE_BUILD_TYPE={build_type}"]
+        # As in CI's cmake-configure action: appimagelint only warns, and its Launchpad lookup
+        # holds up packaging for minutes when that host is unreachable.
+        configure.append("-DQGC_RUN_APPIMAGELINT=OFF")
     run_phase("configure", configure, timings)
     run_phase(
         "build",

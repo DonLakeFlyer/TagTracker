@@ -220,15 +220,20 @@ set(CUSTOM_SOURCES
 )
 
 if(QGC_BUILD_TESTING)
-    list(APPEND CUSTOM_SOURCES
-        ${CMAKE_CURRENT_SOURCE_DIR}/test/CustomStateMachineTest.cc
-        ${CMAKE_CURRENT_SOURCE_DIR}/test/CustomStateMachineTest.h
-        ${CMAKE_CURRENT_SOURCE_DIR}/test/OperationProgressTest.cc
-        ${CMAKE_CURRENT_SOURCE_DIR}/test/OperationProgressTest.h
-        ${CMAKE_CURRENT_SOURCE_DIR}/test/TagTrackerPulseDisplayTest.cc
-        ${CMAKE_CURRENT_SOURCE_DIR}/test/TagTrackerPulseDisplayTest.h
-        ${CMAKE_CURRENT_SOURCE_DIR}/test/TunnelProtocolTextTest.cc
-        ${CMAKE_CURRENT_SOURCE_DIR}/test/TunnelProtocolTextTest.h
+    # Tests compile in QGCUnitTests, which carries the test include directories. test/ creates
+    # that target after this directory is processed, hence the deferred call. Its arguments are
+    # expanded when it runs in the root directory, so CMAKE_CURRENT_SOURCE_DIR cannot be used.
+    cmake_language(
+        DEFER DIRECTORY "${CMAKE_SOURCE_DIR}"
+        CALL target_sources QGCUnitTests PRIVATE
+        ${CMAKE_SOURCE_DIR}/${QGC_CUSTOM_DIR}/test/CustomStateMachineTest.cc
+        ${CMAKE_SOURCE_DIR}/${QGC_CUSTOM_DIR}/test/CustomStateMachineTest.h
+        ${CMAKE_SOURCE_DIR}/${QGC_CUSTOM_DIR}/test/OperationProgressTest.cc
+        ${CMAKE_SOURCE_DIR}/${QGC_CUSTOM_DIR}/test/OperationProgressTest.h
+        ${CMAKE_SOURCE_DIR}/${QGC_CUSTOM_DIR}/test/TagTrackerPulseDisplayTest.cc
+        ${CMAKE_SOURCE_DIR}/${QGC_CUSTOM_DIR}/test/TagTrackerPulseDisplayTest.h
+        ${CMAKE_SOURCE_DIR}/${QGC_CUSTOM_DIR}/test/TunnelProtocolTextTest.cc
+        ${CMAKE_SOURCE_DIR}/${QGC_CUSTOM_DIR}/test/TunnelProtocolTextTest.h
     )
 
     include(QGCTest)

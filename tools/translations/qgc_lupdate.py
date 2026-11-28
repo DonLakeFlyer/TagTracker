@@ -3,6 +3,7 @@
 
 Run from the repository root:
     python3 tools/translations/qgc_lupdate.py
+    python3 tools/translations/qgc_lupdate.py --check  # only report tr() calls lupdate rejects
 
 Honors QT_ROOT_DIR in CI; otherwise auto-detects lupdate via build-config.json.
 """
@@ -10,59 +11,30 @@ Honors QT_ROOT_DIR in CI; otherwise auto-detects lupdate via build-config.json.
 from __future__ import annotations
 
 import argparse
-import os
 import shutil
 import subprocess
 import sys
-from glob import glob
+import tempfile
 from pathlib import Path
 
-_TOOLS_DIR = Path(__file__).resolve().parents[1]
-if str(_TOOLS_DIR) not in sys.path:
-    sys.path.insert(0, str(_TOOLS_DIR))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from common.build_config import get_build_config_value  # noqa: E402
-from common.platform import host_arch, is_macos, is_windows  # noqa: E402
+from common.build_config import get_build_config_value
+from common.paths import REPO_ROOT
+from common.qt import find_qt_tool
 
-REPO_ROOT = _TOOLS_DIR.parent
+from translations import pseudo_loc, qgc_lupdate_json
 
 _TR_NO_CONTEXT_MARKER = "tr() cannot be called without context"
 _NO_QOBJECT_MARKER = "lacks Q_OBJECT macro"
+_TR_ON_OBJECT_MARKER = "Cannot invoke tr() like this"
+_TS_FILE = Path("translations/qgc.ts")
 
 
 def resolve_lupdate() -> Path:
-    """Return path to lupdate, preferring $QT_ROOT_DIR then standard Qt installs."""
-    executable = "lupdate.exe" if is_windows() else "lupdate"
-    if qt_root := os.environ.get("QT_ROOT_DIR"):
-        candidate = Path(qt_root) / "bin" / executable
-        if candidate.is_file():
-            return candidate
-
-    qt_version = get_build_config_value("qt.version")
-    if qt_version:
-        if is_windows():
-            kit = "msvc*_arm64" if host_arch() == "aarch64" else "msvc*_64"
-            patterns = [
-                base / qt_version / kit / "bin" / executable
-                for base in (Path("C:/Qt"), Path.home() / "Qt")
-            ]
-        elif is_macos():
-            patterns = [
-                base / qt_version / kit / "bin" / executable
-                for base in (Path.home() / "Qt", Path("/Applications/Qt"))
-                for kit in ("macos", "clang_64")
-            ]
-        else:
-            kit = "gcc_arm64" if host_arch() == "aarch64" else "gcc_64"
-            patterns = [
-                base / qt_version / kit / "bin" / executable
-                for base in (Path.home() / "Qt", Path("/opt/Qt"))
-            ]
-        for pattern in patterns:
-            for match in glob(str(pattern)):
-                candidate = Path(match)
-                if candidate.is_file():
-                    return candidate
+    """Return lupdate from $QT_ROOT_DIR, the configured Qt version's standard install, or PATH."""
+    if found := find_qt_tool("lupdate", version=get_build_config_value("qt.version") or "*"):
+        return found
 
     if found := shutil.which("lupdate"):
         return Path(found)
@@ -71,7 +43,7 @@ def resolve_lupdate() -> Path:
 
 
 def collect_lupdate_errors(output: str) -> list[str]:
-    """Return human-readable error blocks for tr()-without-context / missing Q_OBJECT."""
+    """Return human-readable error blocks for the tr() calls lupdate rejects or cannot extract."""
     errors: list[str] = []
     no_context = [line for line in output.splitlines() if _TR_NO_CONTEXT_MARKER in line]
     if no_context:
@@ -86,17 +58,26 @@ def collect_lupdate_errors(output: str) -> list[str]:
         errors.append(
             "Class uses tr() but is missing Q_OBJECT macro:\n"
             + "\n".join(no_qobject)
-            + "\n  Fix: Add Q_OBJECT to the class declaration in the .h file,"
+            + "\n  Fix: Add Q_OBJECT to the class declaration in the .h file"
+            "\n       (Q_DECLARE_TR_FUNCTIONS(ClassName) when the class is not a QObject),"
             '\n       or replace tr("...") with QCoreApplication::translate("ClassName", "...")'
+        )
+    on_object = [line for line in output.splitlines() if _TR_ON_OBJECT_MARKER in line]
+    if on_object:
+        errors.append(
+            "tr() called through an object, so lupdate does not extract the string:\n"
+            + "\n".join(on_object)
+            + '\n  Fix: Replace object->tr("...") with ClassName::tr("...")'
+            '\n       or QCoreApplication::translate("ClassName", "...")'
         )
     return errors
 
 
-def run_lupdate(lupdate: Path) -> str:
-    """Run lupdate against src/, return combined stdout+stderr."""
+def run_lupdate(lupdate: Path, ts_file: Path = _TS_FILE) -> str:
+    """Run lupdate against src/ into ts_file, return combined stdout+stderr."""
     print(f"Using lupdate: {lupdate}")
     result = subprocess.run(
-        [str(lupdate), "src", "-ts", "translations/qgc.ts", "-no-obsolete"],
+        [str(lupdate), "src", "-ts", str(ts_file), "-no-obsolete"],
         cwd=REPO_ROOT,
         capture_output=True,
         text=True,
@@ -110,14 +91,14 @@ def run_lupdate(lupdate: Path) -> str:
     return output
 
 
-def run_pseudo_loc() -> None:
-    """Invoke pseudo_loc.py as a subprocess (uses hyphens? no — has its own CLI flags)."""
-    subprocess.run([sys.executable, str(_TOOLS_DIR / "pseudo_loc.py")], cwd=REPO_ROOT, check=True)
-
-
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.parse_args()
+    parser.add_argument(
+        "--check",
+        action="store_true",
+        help="Only report tr() calls lupdate cannot extract; leave the translation files untouched",
+    )
+    args = parser.parse_args()
 
     try:
         lupdate = resolve_lupdate()
@@ -126,7 +107,12 @@ def main() -> int:
         return 1
 
     try:
-        output = run_lupdate(lupdate)
+        if args.check:
+            # lupdate has no dry run, so it extracts into a scratch catalog.
+            with tempfile.TemporaryDirectory(prefix="qgc-lupdate-") as scratch_dir:
+                output = run_lupdate(lupdate, Path(scratch_dir) / _TS_FILE.name)
+        else:
+            output = run_lupdate(lupdate)
     except subprocess.CalledProcessError as e:
         print(f"Error: lupdate failed with exit code {e.returncode}", file=sys.stderr)
         return 1
@@ -138,13 +124,15 @@ def main() -> int:
             print("", file=sys.stderr)
         return 1
 
-    print("Extracting JSON strings...")
-    import qgc_lupdate_json  # sibling module: tools/translations/ is on sys.path
+    if args.check:
+        print("lupdate reported no tr() call it cannot extract")
+        return 0
 
+    print("Extracting JSON strings...")
     qgc_lupdate_json.main()
 
     print("Generating pseudo-localization files...")
-    run_pseudo_loc()
+    pseudo_loc.main()
 
     print("Translation files updated")
     return 0

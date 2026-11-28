@@ -56,6 +56,15 @@
             "min": 100.0,
             "label": "VTOL Transition Distance",
             "keywords": "vtol transition"
+        },
+        {
+            "name": "useGeoMapEngine",
+            "shortDesc": "Use the experimental GeoMap 2D/3D engine for the Plan View map (preview feature). Waypoints can be dragged on the map, but fence, rally point and pattern editing on the map is not supported yet.",
+            "type": "bool",
+            "default": false,
+            "label": "Use GeoMap engine (preview)",
+            "keywords": "geomap 3d map engine preview experimental plan",
+            "qgcRebootRequired": true
         }
     ]
 }
