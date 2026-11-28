@@ -1,22 +1,24 @@
 #include "PlanMasterController.h"
-#include "AppMessages.h"
-#include "QGCCorePlugin.h"
-#include "MultiVehicleManager.h"
-#include "Vehicle.h"
-#include "VehicleLinkManager.h"
-#include "SettingsManager.h"
-#include "AppSettings.h"
-#include "JsonParsing.h"
-#include "MissionManager.h"
-#include "KMLPlanDomDocument.h"
-#include "PlanCreator.h"
-#include "QmlObjectListModel.h"
-#include "GeoFenceManager.h"
-#include "RallyPointManager.h"
-#include "QGCLoggingCategory.h"
 
 #include <QtCore/QFileInfo>
 #include <QtCore/QJsonDocument>
+
+#include "AppMessages.h"
+#include "AppSettings.h"
+#include "GeoFenceManager.h"
+#include "JsonParsing.h"
+#include "KMLPlanDomDocument.h"
+#include "MissionManager.h"
+#include "MultiVehicleManager.h"
+#include "PlanCreator.h"
+#include "QGCCorePlugin.h"
+#include "QGCLoggingCategory.h"
+#include "QmlObjectListModel.h"
+#include "RallyPointManager.h"
+#include "SettingsManager.h"
+#include "Vehicle.h"
+#include "VehicleLinkManager.h"
+#include "VisualMissionItem.h"
 
 QGC_LOGGING_CATEGORY(PlanMasterControllerLog, "PlanManager.PlanMasterController")
 
@@ -333,6 +335,15 @@ void PlanMasterController::sendToVehicle(void)
         qCCritical(PlanMasterControllerLog) << "PlanMasterController::sendToVehicle called while offline";
     } else if (syncInProgress()) {
         qCCritical(PlanMasterControllerLog) << "PlanMasterController::sendToVehicle called while syncInProgress";
+    } else if (_geoFenceController.supported() && _geoFenceController.hasHomeCircle() &&
+               !_geoFenceController.homeCircleSupported()) {
+        // Refuse before sending anything, rather than failing part way through the upload sequence
+        QGC::showAppMessage(
+            tr("This vehicle does not support home-centered GeoFence circles. "
+               "Untick \"Center on home\" on those circles or delete them, then upload again."));
+        if (_deleteWhenSendCompleted) {
+            deleteLater();
+        }
     } else {
         qCDebug(PlanMasterControllerLog) << "PlanMasterController::sendToVehicle start mission sendToVehicle";
         _sendSequence = SyncSequence::Mission;
@@ -752,6 +763,20 @@ void PlanMasterController::_updatePlanCreatorsList(void)
     }
 
     emit planCreatorsChanged(_planCreators);
+}
+
+int PlanMasterController::readyForSaveState(void) const
+{
+    const int missionState = _missionController.readyForSaveState();
+    if (missionState != VisualMissionItem::ReadyForSave) {
+        return missionState;
+    }
+
+    if (_rallyPointController.terrainQueryPending()) {
+        return VisualMissionItem::NotReadyForSaveTerrain;
+    }
+
+    return VisualMissionItem::ReadyForSave;
 }
 
 void PlanMasterController::showPlanFromManagerVehicle(void)

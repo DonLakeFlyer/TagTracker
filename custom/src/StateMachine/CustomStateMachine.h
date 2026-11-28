@@ -38,6 +38,7 @@ private slots:
 private:
     void _cancelForUser();
     void _runStopHandler();
+    void _stopAndDelete();
 
     QString                 _errorString;
     uint                    _eventMode = 0;

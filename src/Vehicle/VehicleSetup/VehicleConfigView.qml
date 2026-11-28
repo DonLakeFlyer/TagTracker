@@ -113,6 +113,14 @@ Rectangle {
                 }
             }
         }
+        var componentKeywords = component.searchKeywords
+        if (componentKeywords) {
+            for (var k = 0; k < componentKeywords.length; k++) {
+                if (componentKeywords[k].toLowerCase().indexOf(query) !== -1) {
+                    return true
+                }
+            }
+        }
         return false
     }
 
@@ -268,6 +276,15 @@ Rectangle {
         }
     }
 
+    Connections {
+        target:                 panelLoader.item
+        ignoreUnknownSignals:   true
+
+        function onComponentRequested(vehicleComponent) {
+            showVehicleComponentPanel(vehicleComponent)
+        }
+    }
+
     Component {
         id: noComponentsVehicleSummaryComponent
         Rectangle {
@@ -403,7 +420,7 @@ Rectangle {
                     objectName:         "vehicleConfig_summary"
                     icon.source:        "/qmlimages/VehicleSummaryIcon.png"
                     checked:            vehicleConfigView._selectedSpecial === "summary"
-                    text:               qsTr("Summary")
+                    text:               qsTr("Overview")
                     Layout.fillWidth:   true
                     visible:            vehicleConfigView._searchQuery.trim() === ""
 
@@ -453,9 +470,11 @@ Rectangle {
                             checked:            compColumn.isSelected && vehicleConfigView._selectedSectionIndex === -1
 
                             onClicked: {
+                                // Only a click on the already-selected component collapses it
+                                const wasSelected = compColumn.isSelected
                                 vehicleConfigView._navigateToComponent(compColumn.index, -1)
                                 if (compColumn.hasSections) {
-                                    if (compColumn.isSelected && compColumn.isExpanded) {
+                                    if (wasSelected && compColumn.isExpanded) {
                                         vehicleConfigView._setExpanded(compColumn.index, false)
                                     } else if (!compColumn.isExpanded) {
                                         vehicleConfigView._setExpanded(compColumn.index, true)

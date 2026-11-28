@@ -159,6 +159,9 @@ public:
 
     virtual bool supportsSmartRTL() const { return false; }
 
+    /// @return true if the vehicle flies the leg into a MAV_CMD_NAV_SPLINE_WAYPOINT as a curve
+    virtual bool supportsSplineWaypoints(const Vehicle* /*vehicle*/) const { return false; }
+
     /// Returns the flight mode for Land
     virtual QString landFlightMode() const { return QString(); }
 
@@ -276,6 +279,9 @@ public:
     /// Returns true if the firmware supports calibrating motor interference offsets for the compass
     /// (CompassMot). Default is true.
     virtual bool supportsMotorInterference() const { return true; }
+
+    /// Returns true if the firmware accepts MAV_CMD_NAV_FENCE_HOME_CIRCLE_INCLUSION fence items. Default is false.
+    virtual bool supportsFenceHomeCircle(const Vehicle* /*vehicle*/) const { return false; }
 
     /// Called before any mavlink message is processed by Vehicle such that the firmwre plugin
     /// can adjust any message characteristics. This is handy to adjust or differences in mavlink

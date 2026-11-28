@@ -7,11 +7,15 @@ import math
 import os
 import sys
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from .copernicus import load_cells
-from .jobs import completed_jobs, parse_job, select_jobs
+from .jobs import ACCEPTED_FINDINGS, completed_jobs, parse_job, select_jobs
 from .metadata import NOTICE_SEVERITIES
 from .tilemath import JOB_ZOOM, MAX_ZOOM, TileKey, all_tiles, tiles_in_bbox
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 # Small validation areas: high relief, coastlines, flat plains, each hemisphere, every
 # Copernicus longitude-spacing band, a band boundary (60N), GLO-90 gap filling, and the
@@ -41,11 +45,17 @@ def _source_cache(out: Path) -> Path:
     return out / "_source"
 
 
-def _positive_int(text: str) -> int:
-    value = int(text)
-    if value < 1:
-        raise argparse.ArgumentTypeError(f"must be at least 1, got {value}")
-    return value
+def _int_at_least(minimum: int) -> Callable[[str], int]:
+    def integer(text: str) -> int:
+        value = int(text)
+        if value < minimum:
+            raise argparse.ArgumentTypeError(f"must be at least {minimum}, got {value}")
+        return value
+
+    return integer
+
+
+_positive_int = _int_at_least(1)
 
 
 def _meters(value: float, width: int) -> str:
@@ -68,7 +78,7 @@ def _cmd_generate(args: argparse.Namespace) -> int:
     jobs = _selected_jobs(args)
     cells = load_cells(_source_cache(args.out))
     print(f"{len(jobs)} z{JOB_ZOOM} jobs, {args.workers} workers -> {args.out}", flush=True)
-    failures = generate(args.out, jobs, cells, args.workers, args.force)
+    failures = generate(args.out, jobs, cells, args.workers, args.force, retries=args.retries)
     if failures:
         print(f"{failures} job(s) failed; rerun to retry them")
     return 1 if failures else 0
@@ -77,16 +87,59 @@ def _cmd_generate(args: argparse.Namespace) -> int:
 def _cmd_overviews(args: argparse.Namespace) -> int:
     from .generate import build_overviews
 
-    build_overviews(args.out)
+    build_overviews(args.out, args.workers)
     return 0
 
 
+def _parse_tile(text: str) -> TileKey:
+    try:
+        z, x, y = (int(part) for part in text.split("/"))
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"must be Z/X/Y, got {text!r}") from None
+    if not (0 <= z <= MAX_ZOOM and 0 <= x < 1 << z and 0 <= y < 1 << z):
+        raise argparse.ArgumentTypeError(f"{text!r} is not a tile of z0..z{MAX_ZOOM}")
+    return TileKey(z, x, y)
+
+
+def _validate_findings(args: argparse.Namespace) -> int:
+    from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
+
+    from . import validate
+
+    try:
+        checks = validate.check_findings(
+            args.out,
+            args.tile,
+            load_cells(_source_cache(args.out)),
+            args.workers,
+            ProcessPoolExecutor if args.workers > 1 else ThreadPoolExecutor,
+        )
+    except FileNotFoundError as error:
+        raise SystemExit(f"Not in the build: {error.filename}") from None
+    print("Tile pixels behind each check finding vs the heights the source gives them (meters)")
+    print(f"{'tile':<16} {'pixels':>6} {'max diff':>9}  finding")
+    for check in checks:
+        diff = "void" if check.max_abs is None else f"{check.max_abs:.2f}"
+        print(f"{check.key!s:<16} {check.pixels:>6} {diff:>9}  {check.text}")
+    quiet = sorted(set(args.tile) - {check.key for check in checks})
+    if quiet:
+        print(f"No finding in: {' '.join(str(key) for key in quiet)}")
+    made = [check for check in checks if not check.in_source]
+    for check in made:
+        print(f"{check.key}: {check.text}: not in the source")
+    if not made:
+        print(f"Every finding is in the source, within {validate.FINDING_TOLERANCE_M} m")
+    return 1 if made else 0
+
+
 def _cmd_validate(args: argparse.Namespace) -> int:
-    import numpy as np
+    from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 
     from . import validate
     from .ardupilot import HgtCells
 
+    if args.tile:
+        return _validate_findings(args)
     completed = completed_jobs(args.out)
     if not completed:
         raise SystemExit(f"No completed jobs under {args.out}")
@@ -97,90 +150,82 @@ def _cmd_validate(args: argparse.Namespace) -> int:
         raise SystemExit(str(error)) from None
     cells = load_cells(_source_cache(args.out))
     hgt = HgtCells(args.out / "_reference" / "ardupilot")
-    rng = np.random.default_rng(args.seed)
 
-    # One decoded job (~64 MB plus check temporaries) at a time; only result rows are kept.
-    # A check that fails (e.g. network) is recorded as a problem instead of ending the run.
-    problems: list[str] = []
-    sources: list[validate.SourceCheck] = []
-    references: list[tuple[TileKey, validate.ReferenceCheck | None]] = []
-    alignments: list[validate.AlignmentCheck] = []
-    for index, job in enumerate(jobs, start=1):
-        print(f"[{index}/{len(jobs)}] job {job}", file=sys.stderr, flush=True)
-        try:
-            ours = validate.read_job_heights(args.out, job)
-        except Exception as error:
-            problems.append(f"{job}: tiles unreadable: {error}")
-            continue
-        try:
-            sources.append(validate.check_source(job, ours, cells, args.samples, rng))
-        except Exception as error:
-            problems.append(f"{job}: source check failed: {error}")
-        try:
-            references.append((job, validate.check_ardupilot(job, ours, hgt)))
-        except Exception as error:
-            problems.append(f"{job}: ArduPilot check failed: {error}")
-        try:
-            alignments.extend(validate.check_tilezen(job, ours, args.alignment_tiles))
-        except Exception as error:
-            print(f"job {job}: Tilezen check skipped: {error}", file=sys.stderr, flush=True)
-        del ours
+    # A single worker validates in this process, like a serial run; more use one process each.
+    results: dict[TileKey, validate.JobValidation] = {}
+    for index, result in enumerate(
+        validate.validate_jobs(
+            args.out,
+            jobs,
+            cells,
+            hgt,
+            samples=args.samples,
+            alignment_tiles=args.alignment_tiles,
+            seed=args.seed,
+            workers=args.workers,
+            executor_factory=ProcessPoolExecutor if args.workers > 1 else ThreadPoolExecutor,
+        ),
+        start=1,
+    ):
+        print(
+            f"[{index}/{len(jobs)}] job {result.job}: {len(result.problems)} problem(s)",
+            file=sys.stderr,
+            flush=True,
+        )
+        if result.tilezen_error is not None:
+            print(
+                f"job {result.job}: Tilezen check skipped: {result.tilezen_error}",
+                file=sys.stderr,
+                flush=True,
+            )
+        results[result.job] = result
+    ordered = [results[job] for job in jobs]
 
     print(f"Decoded z{MAX_ZOOM} pixels vs point-bilinear Copernicus source (meters)")
     print(f"{'job':<12} {'n':>5} {'mean':>7} {'p95':>7} {'max':>8} {'border n':>9} {'border':>7}")
-    for result in sources:
+    for source in (result.source for result in ordered if result.source is not None):
         print(
-            f"{result.job!s:<12} {result.samples:>5} {result.mean_abs:>7.2f} "
-            f"{result.p95_abs:>7.2f} {result.max_abs:>8.2f} {result.border_samples:>9} "
-            f"{result.border_mean_abs:>7.2f}"
+            f"{source.job!s:<12} {source.samples:>5} {source.mean_abs:>7.2f} "
+            f"{source.p95_abs:>7.2f} {source.max_abs:>8.2f} {source.border_samples:>9} "
+            f"{source.border_mean_abs:>7.2f}"
         )
-        if result.samples == 0:
-            problems.append(f"{result.job}: no source sample could be compared")
-        elif result.max_abs > validate.MAX_SOURCE_ERROR:
-            problems.append(f"{result.job}: {result.max_abs:.1f} m from the source")
 
     print("\nArduPilot AW3D30 (terrain.ardupilot.org SRTM1) on land; diff = ours - ArduPilot")
     print(
         f"{'job':<12} {'land px':>8} {'median':>7} {'med|d|':>7} {'p99|d|':>7} "
         f"{'as sea':>7} {'low>50m*':>8} {'east m':>7} {'north m':>8}"
     )
-    for job, ref in references:
+    for result in ordered:
+        if not result.reference_checked:
+            continue
+        ref = result.reference
         if ref is None:
-            print(f"{job!s:<12} no ArduPilot land")
+            print(f"{result.job!s:<12} no ArduPilot land")
             continue
         print(
-            f"{job!s:<12} {ref.land_pixels:>8} {ref.median_diff:>7.2f} {ref.median_abs:>7.2f} "
-            f"{ref.p99_abs:>7.1f} {ref.land_as_sea:>7} {ref.grossly_low:>8} "
-            f"{_meters(ref.offset_east_m, 7)} {_meters(ref.offset_north_m, 8)}"
+            f"{result.job!s:<12} {ref.land_pixels:>8} {ref.median_diff:>7.2f} "
+            f"{ref.median_abs:>7.2f} {ref.p99_abs:>7.1f} {ref.land_as_sea:>7} "
+            f"{ref.grossly_low:>8} {_meters(ref.offset_east_m, 7)} "
+            f"{_meters(ref.offset_north_m, 8)}"
         )
-        # An unmeasurable offset is NaN, which never exceeds the limit.
-        if math.hypot(ref.offset_east_m, ref.offset_north_m) > validate.MAX_REFERENCE_OFFSET_M:
-            problems.append(
-                f"{job}: ArduPilot offset ({ref.offset_east_m:.1f}, {ref.offset_north_m:.1f}) m"
-            )
-        if ref.land_as_sea > validate.MAX_LAND_AS_SEA_FRACTION * ref.land_pixels:
-            problems.append(f"{job}: {ref.land_as_sea} land as sea pixels of {ref.land_pixels}")
-        if ref.grossly_low > validate.MAX_GROSSLY_LOW_FRACTION * ref.gentle_pixels:
-            problems.append(
-                f"{job}: {ref.grossly_low} grossly low pixels of {ref.gentle_pixels} on gentle slopes"
-            )
     print(f"* on land with slope under {validate.GROSSLY_LOW_MAX_SLOPE}")
 
     print(f"\nTilezen offset relative to ours on rugged z{MAX_ZOOM} tiles (pixels; informational)")
     print(f"{'tile':<16} {'dx':>6} {'dy':>6} {'bias m':>7}")
-    for result in alignments:
+    for alignment in (alignment for result in ordered for alignment in result.alignments):
         print(
-            f"{result.key!s:<16} {result.offset_x:>6.2f} {result.offset_y:>6.2f} "
-            f"{result.bias:>7.1f}"
+            f"{alignment.key!s:<16} {alignment.offset_x:>6.2f} {alignment.offset_y:>6.2f} "
+            f"{alignment.bias:>7.1f}"
         )
 
+    problems = [problem for result in ordered for problem in result.problems]
     print(f"\nValidated {len(jobs)} of {len(completed)} completed jobs")
     print("\n".join(problems) if problems else "No problems found")
     return 1 if problems else 0
 
 
 def _cmd_stats(args: argparse.Namespace) -> int:
-    from .validate import size_report
+    from .stats import size_report
 
     rows = size_report(args.out)
     if not rows:
@@ -195,9 +240,13 @@ def _cmd_stats(args: argparse.Namespace) -> int:
 
 
 def _cmd_check(args: argparse.Namespace) -> int:
-    from .check import check_build
+    from .check import check_build, load_accepted
 
-    problems = check_build(args.out, args.workers)
+    try:
+        accepted = load_accepted(args.accepted)
+    except (OSError, ValueError) as error:
+        raise SystemExit(str(error)) from None
+    problems = check_build(args.out, args.workers, accepted=accepted)
     for problem in problems[:MAX_PRINTED_PROBLEMS]:
         print(problem)
     if len(problems) > MAX_PRINTED_PROBLEMS:
@@ -238,7 +287,10 @@ def _cmd_diff(args: argparse.Namespace) -> int:
             print(f"{change.key!s:<16} {change_m} {change.changed_pixels:>7}")
     if args.list:
         print(f"\n{report.listed} changed or added tile path(s) written to {args.list}")
-    return 0
+    if report.failed:
+        print("\nNot compared (the counts and any list are incomplete):")
+        print("\n".join(report.failed))
+    return 1 if report.failed else 0
 
 
 def _cmd_upload(args: argparse.Namespace) -> int:
@@ -259,6 +311,7 @@ def _cmd_upload(args: argparse.Namespace) -> int:
             mirror=args.mirror,
             profile=args.profile,
             dryrun=args.dryrun,
+            workers=args.workers,
         )
     except (ValueError, RuntimeError) as error:
         raise SystemExit(str(error)) from None
@@ -282,12 +335,21 @@ def build_parser() -> argparse.ArgumentParser:
         "--bbox", action="append", nargs=4, type=float, metavar=("W", "S", "E", "N")
     )
     generate.add_argument("--all", action="store_true", help=f"Every z{JOB_ZOOM} job (full globe)")
-    generate.add_argument("--workers", type=int, default=os.cpu_count() or 1)
+    generate.add_argument("--workers", type=_positive_int, default=os.cpu_count() or 1)
     generate.add_argument("--force", action="store_true", help="Regenerate completed jobs")
+    generate.add_argument(
+        "--retries",
+        type=_int_at_least(0),
+        default=0,
+        metavar="N",
+        help="Rerun failed jobs, and those a crashed worker left unrun, up to N more times, "
+        "each after a short pause",
+    )
 
-    add_command(
+    overviews = add_command(
         "overviews", f"Build z{JOB_ZOOM - 1}..z0 from existing z{JOB_ZOOM} tiles", _cmd_overviews
     )
+    overviews.add_argument("--workers", type=_positive_int, default=os.cpu_count() or 1)
 
     validate = add_command(
         "validate", "Check completed jobs against source and Tilezen", _cmd_validate
@@ -302,11 +364,25 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="N",
         help="Validate N random completed land jobs (seeded by --seed); default is every job",
     )
+    selection.add_argument(
+        "--tile",
+        action="append",
+        type=_parse_tile,
+        metavar="Z/X/Y",
+        help="Instead, compare the pixels behind this tile's check findings with the source "
+        "(repeatable): what tells a finding in the source from one the generator made",
+    )
     validate.add_argument(
         "--samples", type=_positive_int, default=400, help="Source samples per job"
     )
     validate.add_argument("--alignment-tiles", type=int, default=3, help="Tilezen tiles per job")
     validate.add_argument("--seed", type=int, default=0)
+    validate.add_argument(
+        "--workers",
+        type=_positive_int,
+        default=1,
+        help="Jobs validated at once, each in its own process holding about 1-1.5 GB",
+    )
 
     add_command("stats", "Report tile counts and sizes per zoom", _cmd_stats)
 
@@ -315,13 +391,21 @@ def build_parser() -> argparse.ArgumentParser:
         "Check every tile (structure, seams, jumps); production uploads require a pass",
         _cmd_check,
     )
-    check.add_argument("--workers", type=int, default=os.cpu_count() or 1)
+    check.add_argument("--workers", type=_positive_int, default=os.cpu_count() or 1)
+    check.add_argument(
+        "--accepted",
+        type=Path,
+        default=ACCEPTED_FINDINGS,
+        metavar="PATH",
+        help="Findings reviewed and accepted, which do not fail the check "
+        f"(default: tools/terrain/{ACCEPTED_FINDINGS.name})",
+    )
 
     diff = add_command("diff", "Compare this build (--out) with another, tile by tile", _cmd_diff)
     diff.add_argument("--against", type=Path, required=True, help="The other (older) build")
     diff.add_argument("--top", type=_positive_int, default=20, help="Largest changes to list")
     diff.add_argument("--list", type=Path, help="Write changed and added tile paths to this file")
-    diff.add_argument("--workers", type=int, default=os.cpu_count() or 1)
+    diff.add_argument("--workers", type=_positive_int, default=os.cpu_count() or 1)
 
     upload = add_command(
         "upload",
@@ -352,6 +436,12 @@ def build_parser() -> argparse.ArgumentParser:
         "--mirror",
         action="store_true",
         help="Delete remote tiles missing locally (test prefixes only)",
+    )
+    upload.add_argument(
+        "--workers",
+        type=_positive_int,
+        default=min(16, os.cpu_count() or 1),
+        help="aws s3 sync processes at once, each uploading its own tile directory",
     )
     upload.add_argument("--profile", help="AWS CLI profile")
     upload.add_argument("--dryrun", action="store_true")

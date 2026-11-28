@@ -13,7 +13,6 @@
 #include "YawSweepState.h"
 #include "DelayState.h"
 #include "FunctionState.h"
-#include "ConditionalState.h"
 #include "SayState.h"
 #include "RotationInfo.h"
 
@@ -522,13 +521,16 @@ void CustomPlugin::autoDetection()
     auto stopDetectionState     = new StopDetectionState(stateMachine, false /* sendCommand */);
     auto rotateAndCaptureState  = new PythonRotateAndCaptureState(stateMachine);
     auto announceAutoEndState   = new SayState("AnnounceAutoEnd", stateMachine, "Auto detection complete. Returning");
-    // Never RTL over a pilot who has taken over; from here only our own RTL is exempt
-    auto stillInHoldState       = new ConditionalState("StillInHold", stateMachine,
-                                                       [stateMachine] () { Vehicle* vehicle = stateMachine->vehicle(); return vehicle && vehicle->flightMode() == holdFlightMode(vehicle); },
-                                                       [stateMachine] () {
-                                                           stateMachine->setAllowedFlightMode(stateMachine->vehicle()->rtlFlightMode());
-                                                           stateMachine->setEventMode(CustomStateMachine::CancelOnFlightModeChange);
-                                                       });
+    auto stillInHold            = [stateMachine] () { Vehicle* vehicle = stateMachine->vehicle(); return vehicle && vehicle->flightMode() == holdFlightMode(vehicle); };
+    // From here only our own RTL is exempt from the pilot mode change cancel
+    auto allowRTLState          = new FunctionState("AllowRTL", stateMachine, [stateMachine] () {
+        Vehicle* vehicle = stateMachine->vehicle();
+        if (!vehicle) {
+            return;
+        }
+        stateMachine->setAllowedFlightMode(vehicle->rtlFlightMode());
+        stateMachine->setEventMode(CustomStateMachine::CancelOnFlightModeChange);
+    });
     auto rtlState               = new SetFlightModeState(stateMachine, MultiVehicleManager::instance()->activeVehicle()->rtlFlightMode());
     auto finalState             = new QFinalState(stateMachine);
 
@@ -540,9 +542,10 @@ void CustomPlugin::autoDetection()
     eventModeRTLState->addTransition        (eventModeRTLState,         &FunctionState::advance,  rotateAndCaptureState);
     rotateAndCaptureState->addTransition    (rotateAndCaptureState,     &QState::finished,                  stopDetectionState);
     stopDetectionState->addTransition       (stopDetectionState,        &CustomState::finished,             announceAutoEndState);
-    announceAutoEndState->addTransition     (announceAutoEndState,      &SayState::advance,       stillInHoldState);
-    stillInHoldState->addTransition         (stillInHoldState,          &ConditionalState::advance,         rtlState);
-    stillInHoldState->addTransition         (stillInHoldState,          &ConditionalState::skipped,         finalState);
+    // Never RTL over a pilot who has taken over. The guarded transition is tried first.
+    stateMachine->addGuardedTransition      (announceAutoEndState,      &SayState::advance,       allowRTLState, stillInHold);
+    announceAutoEndState->addTransition     (announceAutoEndState,      &SayState::advance,       finalState);
+    allowRTLState->addTransition            (allowRTLState,             &FunctionState::advance,  rtlState);
     rtlState->addTransition                 (rtlState,                  &SetFlightModeState::flightModeChanged, finalState);
 
     stateMachine->registerStopHandler([this]() { _sendStopDetectionDirect(); });
@@ -656,7 +659,6 @@ void CustomPlugin::calibrationSweep(void)
     auto clockwiseState         = new YawSweepState(stateMachine, true /* clockwise */, yawRate, 0 /* progressOffsetDeg */);
     auto announceCCWState       = new SayState("AnnounceCounterClockwise", stateMachine, "Sweeping counter clockwise");
     auto counterClockwiseState  = new YawSweepState(stateMachine, false /* clockwise */, yawRate, 360 /* progressOffsetDeg */);
-    auto endOrbitState          = new ConditionalState("InOurOrbit", stateMachine, inOurOrbit);
     auto endOrbitHoldState      = new SetFlightModeState(stateMachine, holdFlightMode(vehicle));
     auto stopRecordingState     = new SendTunnelCommandState("StopIqRecording", stateMachine, reinterpret_cast<uint8_t*>(&stopRecording), sizeof(stopRecording));
     auto announceEndState       = new SayState("AnnounceCalibrationEnd", stateMachine, "Calibration sweep complete");
@@ -666,13 +668,13 @@ void CustomPlugin::calibrationSweep(void)
     sendTagsState->addTransition        (sendTagsState,         &QState::finished,                          startRecordingState);
     startRecordingState->addTransition  (startRecordingState,   &SendTunnelCommandState::commandSucceeded,  announceStartState);
     announceStartState->addTransition   (announceStartState,    &SayState::advance,                         leadInState);
-    leadInState->addTransition          (leadInState,           &DelayState::delayComplete,                 announceCWState);
+    leadInState->addTransition          (leadInState,           &DelayState::advance,                       announceCWState);
     announceCWState->addTransition      (announceCWState,       &SayState::advance,                         clockwiseState);
     clockwiseState->addTransition       (clockwiseState,        &YawSweepState::sweepComplete,              announceCCWState);
     announceCCWState->addTransition     (announceCCWState,      &SayState::advance,                         counterClockwiseState);
-    counterClockwiseState->addTransition(counterClockwiseState, &YawSweepState::sweepComplete,              endOrbitState);
-    endOrbitState->addTransition        (endOrbitState,         &ConditionalState::advance,                 endOrbitHoldState);
-    endOrbitState->addTransition        (endOrbitState,         &ConditionalState::skipped,                 stopRecordingState);
+    // Hold only if still in our orbit. The guarded transition is tried first.
+    stateMachine->addGuardedTransition  (counterClockwiseState, &YawSweepState::sweepComplete,              endOrbitHoldState, inOurOrbit);
+    counterClockwiseState->addTransition(counterClockwiseState, &YawSweepState::sweepComplete,              stopRecordingState);
     endOrbitHoldState->addTransition    (endOrbitHoldState,     &SetFlightModeState::flightModeChanged,     stopRecordingState);
     stopRecordingState->addTransition   (stopRecordingState,    &SendTunnelCommandState::commandSucceeded,  announceEndState);
     announceEndState->addTransition     (announceEndState,      &SayState::advance,                         finalState);

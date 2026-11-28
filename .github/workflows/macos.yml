@@ -55,7 +55,6 @@ jobs:
         uses: ./.github/actions/cmake-configure
         with:
           build-dir: ${{ runner.temp }}/build
-          build-type: ${{ env.BUILD_TYPE }}
           preset: macOS
           extra-args: -DQGC_MACOS_SIGN_WITH_IDENTITY=OFF
 
@@ -63,13 +62,10 @@ jobs:
         uses: ./.github/actions/cmake-build
         with:
           build-dir: ${{ runner.temp }}/build
-          build-type: ${{ env.BUILD_TYPE }}
 
       - name: Create app bundle and DMG
-        uses: ./.github/actions/cmake-install
-        with:
-          build-dir: ${{ runner.temp }}/build
-          build-type: ${{ env.BUILD_TYPE }}
+        working-directory: ${{ runner.temp }}/build
+        run: cmake --install . --config "${BUILD_TYPE}"
 
       - name: Upload DMG artifact
         uses: actions/upload-artifact@v7

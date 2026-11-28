@@ -67,6 +67,21 @@ function(qgc_test_sandbox var name)
     )
 endfunction()
 
+# Makes git, in this process and those it starts, read no configuration but <home>/.gitconfig, so that a developer's
+# signing, URL rewriting or template settings cannot reach a test repository.
+# cmakelang reads set(ENV{<name>}) as a variable name.
+# cmake-lint: disable=C0103
+function(qgc_test_isolate_git home)
+    file(MAKE_DIRECTORY "${home}")
+    set(ENV{HOME} "${home}")
+    set(ENV{XDG_CONFIG_HOME} "${home}/.config")
+    set(ENV{GIT_CONFIG_NOSYSTEM} 1)
+    # Git 2.32 and later read a GIT_CONFIG_GLOBAL from the calling environment instead of HOME.
+    set(ENV{GIT_CONFIG_GLOBAL} "${home}/.gitconfig")
+    # Git 2.31 and later take further settings from GIT_CONFIG_KEY_<n> and GIT_CONFIG_VALUE_<n>.
+    unset(ENV{GIT_CONFIG_COUNT})
+endfunction()
+
 # Sets the variables <var>... in the caller to the "|"-separated fields of <case>, in order.
 function(qgc_test_split case)
     string(REPLACE "|" ";" _fields "${case}")
@@ -77,4 +92,34 @@ function(qgc_test_split case)
             PARENT_SCOPE
         )
     endforeach()
+endfunction()
+
+# qgc_test_build_config([<version> [<package> <sha256>]...])
+# Sets QGC_BUILD_CONFIG_CONTENT in the caller to the repository's build-config.json, with gstreamer.checksums holding
+# only these pins of the <version> SDK packages.
+function(qgc_test_build_config)
+    file(READ "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../../../.github/build-config.json" _config)
+    set(_checksums "{}")
+    if(ARGN)
+        list(POP_FRONT ARGN _version)
+        set(_pins "{}")
+        while(ARGN)
+            list(POP_FRONT ARGN _package _sha256)
+            string(JSON _pins SET "${_pins}" "${_package}" "\"${_sha256}\"")
+        endwhile()
+        string(JSON _checksums SET "{}" "${_version}" "${_pins}")
+    endif()
+    string(
+        JSON
+        _config
+        SET
+        "${_config}"
+        gstreamer
+        checksums
+        "${_checksums}"
+    )
+    set(QGC_BUILD_CONFIG_CONTENT
+        "${_config}"
+        PARENT_SCOPE
+    )
 endfunction()

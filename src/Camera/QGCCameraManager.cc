@@ -333,7 +333,7 @@ void QGCCameraManager::_handleCameraInfo(const mavlink_message_t& message)
     mavlink_camera_information_t info{};
     mavlink_msg_camera_information_decode(&message, &info);
     qCDebug(CameraManagerLog) << "Camera information received from" << QGCMAVLink::compIdToString(message.compid)
-                          << "Model:" << reinterpret_cast<const char*>(info.model_name);
+                              << "Model:" << QGCMAVLink::boundedStringField(info.model_name);
     qCDebug(CameraManagerLog) << "Creating MavlinkCameraControlInterface for camera";
 
     MavlinkCameraControlInterface *pCamera = _vehicle->firmwarePlugin()->createCameraControl(&info, _vehicle, message.compid, this);
@@ -370,6 +370,7 @@ void QGCCameraManager::_checkForLostCameras()
         return;
     }
 
+    const MavlinkCameraControlInterface* const previousCamera = currentCameraInstance();
     bool removedAny = false;
     for (const QString& key : std::as_const(stale)) {
         CameraStruct* pInfo = _cameraInfoRequest.take(key);
@@ -403,8 +404,10 @@ void QGCCameraManager::_checkForLostCameras()
     emit cameraLabelsChanged();
     emit camerasChanged();
 
-    if (_currentCameraIndex != 0) {
-        _currentCameraIndex = 0;
+    // Also when the camera lost was the first one: the current camera is then another one at the same index.
+    const bool indexChanged = (_currentCameraIndex != 0);
+    _currentCameraIndex = 0;
+    if (indexChanged || (currentCameraInstance() != previousCamera)) {
         emit currentCameraChanged();
     }
     emit streamChanged();

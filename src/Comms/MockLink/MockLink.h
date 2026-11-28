@@ -1,13 +1,8 @@
 #pragma once
 
-#include "PX4/px4_custom_mode.h"
-#include "LinkInterface.h"
-#include "MAVLinkEnums.h"
-#include "MAVLinkMessageType.h"
-#include "QGCMAVLinkTypes.h"
-#include "MockConfiguration.h"
-#include "MockLinkPX4Calibration.h"
-#include "MockLinkMissionItemHandler.h"
+#include <array>
+#include <atomic>
+#include <functional>
 
 #include <QtCore/QElapsedTimer>
 #include <QtCore/QList>
@@ -17,8 +12,14 @@
 #include <QtCore/QSet>
 #include <QtPositioning/QGeoCoordinate>
 
-#include <array>
-#include <atomic>
+#include "LinkInterface.h"
+#include "MAVLinkEnums.h"
+#include "MAVLinkMessageType.h"
+#include "MockConfiguration.h"
+#include "MockLinkMissionItemHandler.h"
+#include "MockLinkPX4Calibration.h"
+#include "PX4/px4_custom_mode.h"
+#include "QGCMAVLinkTypes.h"
 
 class MockLinkCamera;
 class MockLinkFTP;
@@ -51,6 +52,10 @@ public:
     Q_INVOKABLE void setCommLost(bool commLost) { _commLost = commLost; }
     Q_INVOKABLE void simulateConnectionRemoved();
 
+    /// Returns once the worker thread has finished the tasks already under way, so whatever they sent is queued for
+    /// its receivers. Must not be called from the worker thread.
+    void waitForWorkerIdle();
+
     quint32 vehicleId() const { return _vehicleSystemId; }
     MAV_AUTOPILOT getFirmwareType() const { return _firmwareType; }
 
@@ -72,6 +77,24 @@ public:
 
     /// Test API: places the simulated vehicle into the given pose during calibration
     void setCalibrationPose(MockLinkPX4Calibration::Pose pose) const { _mockLinkPX4Calibration->setPose(pose); }
+
+    /// Test API: the simulated PX4 calibration which is running fails and stops, as the firmware does
+    bool failCalibration() const { return _mockLinkPX4Calibration->fail(); }
+
+    /// Test API: makes the simulated PX4 barometer calibration report that it has no GPS
+    void setBaroCalibrationFails(bool fails) { _baroCalibrationFails = fails; }
+
+    /// Test API: makes the simulated PX4 level horizon calibration report that the vehicle moved
+    void setLevelCalibrationFails(bool fails) { _levelCalibrationFails = fails; }
+
+    /// Test API: makes the simulated PX4 gyroscope calibration report that the vehicle moved
+    void setGyroCalibrationFails(bool fails) { _gyroCalibrationFails = fails; }
+
+    /// Test API: makes the simulated PX4 baro, level horizon and gyroscope calibrations run until cancelled
+    void setInlineCalibrationStalls(bool stalls) { _mockLinkPX4Calibration->setInlineCalibrationStalls(stalls); }
+
+    /// Test API: makes the simulated PX4 refuse the large vehicle compass calibration command, as it does when armed
+    void setLargeVehicleCalibrationRejected(bool rejected) { _largeVehicleCalibrationRejected = rejected; }
 
     MockLinkFTP *mockLinkFTP() const;
     MockLinkGimbal *mockLinkGimbal() const { return _mockLinkGimbal; }
@@ -216,23 +239,36 @@ public:
     /// instead of starting the compass cal simulation.
     void setAPMMagCalStartFailureMode(bool fail) { _apmMagCalStartFailureMode = fail; }
 
+    enum TakeoffFailureMode_t
+    {
+        FailTakeoffNone,        ///< Normal behavior
+        FailTakeoffRejected,    ///< MAV_RESULT_TEMPORARILY_REJECTED, as PX4 sends when it cannot enter Takeoff
+        FailTakeoffNoResponse,  ///< Do not ack MAV_CMD_NAV_TAKEOFF
+    };
+
+    void setTakeoffFailureMode(TakeoffFailureMode_t mode) { _takeoffFailureMode = mode; }
+
     /// Change an int32 parameter value directly on MockLink. Used to simulate the
     /// firmware storing calibration results (e.g. CAL_MAG0_ID).
     void setInt32ParamValue(int componentId, const QString &paramName, int32_t value) { _mapParamName2Value[componentId][paramName] = QVariant::fromValue(value); }
+
+    /// Change a float parameter value directly on MockLink, like setInt32ParamValue
+    void setFloatParamValue(int componentId, const QString& paramName, float value)
+    {
+        _mapParamName2Value[componentId][paramName] = QVariant::fromValue(value);
+    }
 
     /// Returns the current MockLink-side value of a parameter, including PX4 unused parameters. Used by unit
     /// tests to verify that PARAM_SET writes reached the simulated firmware.
     QVariant paramValue(int componentId, const QString& paramName) const;
 
-    /// Override the OPEN_DRONE_ID_ARM_STATUS the simulated RID device sends at 1Hz.
-    /// status is a MAV_ODID_ARM_STATUS value.
+    /// Override the OPEN_DRONE_ID_ARM_STATUS the simulated RID device sends at 1Hz, sending the new status
+    /// immediately when connected. status is a MAV_ODID_ARM_STATUS value.
     void setRemoteIDArmStatus(uint8_t status, const QString& error);
 
-    /// Sets the MAV_SYS_STATUS_PREARM_CHECK enabled and health bits in the 1Hz SYS_STATUS
-    void setPrearmCheck(bool enabled, bool passed)
-    {
-        _prearmCheck = (enabled ? _prearmCheckEnabled : 0) | (passed ? _prearmCheckPassed : 0);
-    }
+    /// Sets the MAV_SYS_STATUS_PREARM_CHECK enabled and health bits in the 1Hz SYS_STATUS, sending the new status
+    /// immediately when connected
+    void setPrearmCheck(bool enabled, bool passed);
 
     static MockLink *startPX4MockLink(MockConfiguration::Options options = MockConfiguration::OptionNone, MockConfiguration::FailureMode_t failureMode = MockConfiguration::FailNone, MockConfiguration::VideoStreamType videoStreamType = MockConfiguration::VideoStreamNone);
     /// Starts a MockLink from a fully caller-configured MockConfiguration (ownership transfers to LinkManager)
@@ -250,6 +286,10 @@ public:
     /// mutate the served state on the main thread. MockLinkCamera advertises
     /// VIDEO_STREAM_INFORMATION consistent with this snapshot.
     void servedVideoStream(MockConfiguration::VideoStreamType &type, QString &uri) const;
+
+    /// Whether the simulated camera @p compId transmits its stream @p streamId, as MAV_CMD_VIDEO_START_STREAMING and
+    /// MAV_CMD_VIDEO_STOP_STREAMING left it. False without a simulated camera.
+    bool cameraStreamTransmitted(uint8_t compId, uint8_t streamId) const;
 
     /// Video stream type the configuration requested (immutable after construction).
     MockConfiguration::VideoStreamType requestedVideoStreamType() const { return _requestedVideoStreamType; }
@@ -354,6 +394,8 @@ private:
     void _sendADSBVehicles();
     void _sendGeneralMetaData();
     void _sendRemoteIDArmStatus();
+    /// Queues send onto the worker thread, where it runs only while connected over a normal-latency link
+    void _runOnWorkerWhenConnected(const std::function<void()>& send);
     void _sendEscInfo();
     void _sendEscStatus();
     void _sendRadioStatus();
@@ -416,6 +458,10 @@ private:
     MockLinkCamera *const _mockLinkCamera = nullptr;
     MockLinkGimbal *const _mockLinkGimbal = nullptr;
     MockLinkPX4Calibration *const _mockLinkPX4Calibration = nullptr;
+    std::atomic<bool> _baroCalibrationFails = false;
+    std::atomic<bool> _levelCalibrationFails = false;
+    std::atomic<bool> _gyroCalibrationFails = false;
+    std::atomic<bool> _largeVehicleCalibrationRejected = false;
     MockLinkFTP *const _mockLinkFTP = nullptr;
 
     // Written by test thread, read by worker thread in _sendAttitudeQuaternion; one lock so a frame never mixes old and new angles
@@ -466,6 +512,7 @@ private:
     static constexpr uint8_t _prearmCheckPassed = 1 << 1;
     std::atomic<uint8_t> _prearmCheck = 0;  ///< One atomic so SYS_STATUS never sees half of a setPrearmCheck() update
     std::atomic<bool> _duplicateResponses = false;
+    std::atomic<TakeoffFailureMode_t> _takeoffFailureMode = FailTakeoffNone;
     bool _mavlinkV2Upgraded = false;    ///< True once outgoing traffic has switched from v1 to v2
     bool _signingEnabled = false;
     bool _highLatencyTransmissionEnabled = true;

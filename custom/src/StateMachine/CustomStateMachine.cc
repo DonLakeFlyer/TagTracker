@@ -52,7 +52,7 @@ void CustomStateMachine::setError(const QString& errorString)
     }
     displayError();
     _runStopHandler();
-    stopMachine();
+    _stopAndDelete();
 }
 
 void CustomStateMachine::displayError()
@@ -76,7 +76,7 @@ void CustomStateMachine::_cancelForUser()
     disconnect(vehicle(), &Vehicle::flightModeChanged, this, &CustomStateMachine::_flightModeChanged);
     AudioOutput::instance()->say(QStringLiteral("%1 cancelled. User is in control of vehicle.").arg(objectName()));
     _runStopHandler();
-    stopMachine();
+    _stopAndDelete();
 }
 
 void CustomStateMachine::_flightModeChanged(const QString& flightMode)
@@ -104,7 +104,7 @@ void CustomStateMachine::_vehicleRemoved(Vehicle* vehicle)
     _stopping = true;
     AudioOutput::instance()->say(QStringLiteral("%1 cancelled. Vehicle disconnected.").arg(objectName()));
     _runStopHandler();
-    stopMachine();
+    _stopAndDelete();
 }
 
 void CustomStateMachine::setEventMode(uint eventMode)
@@ -120,6 +120,12 @@ void CustomStateMachine::setEventMode(uint eventMode)
         }
     }
     _eventMode = eventMode;
+}
+
+void CustomStateMachine::_stopAndDelete()
+{
+    connect(this, &QStateMachine::stopped, this, &QObject::deleteLater);
+    stop();
 }
 
 void CustomStateMachine::_runStopHandler()

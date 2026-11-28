@@ -61,9 +61,18 @@ MissionController::MissionController(PlanMasterController* masterController, QOb
     // The follow is used to compress multiple recalc calls in a row to into a single call.
     connect(this, &MissionController::_recalcMissionFlightStatusSignal, this, &MissionController::_recalcMissionFlightStatus,   Qt::QueuedConnection);
     connect(this, &MissionController::_recalcFlightPathSegmentsSignal,  this, &MissionController::_recalcFlightPathSegments,    Qt::QueuedConnection);
+    connect(this, &MissionController::_recalcSplinePathsSignal, this, &MissionController::_recalcSplinePaths,
+            Qt::QueuedConnection);
     qgcApp()->addCompressedSignal(QMetaMethod::fromSignal(&MissionController::_recalcMissionFlightStatusSignal));
     qgcApp()->addCompressedSignal(QMetaMethod::fromSignal(&MissionController::_recalcFlightPathSegmentsSignal));
+    qgcApp()->addCompressedSignal(QMetaMethod::fromSignal(&MissionController::_recalcSplinePathsSignal));
     qgcApp()->addCompressedSignal(QMetaMethod::fromSignal(&MissionController::recalcTerrainProfile));
+
+    // Whether spline waypoints are flown as curves depends on the firmware and vehicle type
+    connect(_controllerVehicle, &Vehicle::firmwareTypeChanged, this, &MissionController::_recalcSplinePathsSignal,
+            Qt::QueuedConnection);
+    connect(_controllerVehicle, &Vehicle::vehicleTypeChanged, this, &MissionController::_recalcSplinePathsSignal,
+            Qt::QueuedConnection);
 }
 
 MissionController::~MissionController()
@@ -102,9 +111,6 @@ void MissionController::_init(void)
 {
     // We start with an empty mission
     _addMissionSettings(_visualItems);
-
-    // Set up the tree model structure once (groups + static children)
-    _setupTreeModel();
 
     _initAllVisualItems();
 }
@@ -576,7 +582,7 @@ void MissionController::_setupNewVisualItems(QmlObjectListModel* newItems)
     if (oldItems) {
         _deinitAllVisualItems();
 
-        // Destroy old items after a delay — TreeView delegates are torn down
+        // Destroy old items after a delay — view delegates are torn down
         // asynchronously during a polish cycle and may still hold bindings.
         QTimer::singleShot(1000, oldItems, [oldItems] {
             oldItems->clearAndDeleteContents();
@@ -952,11 +958,24 @@ FlightPathSegment* MissionController::_createFlightPathSegmentWorker(VisualItemP
     // The takeoff goes straight up from ground to alt and then over to specified position at same alt. Which means
     // that coord 1 altitude is the same as coord altitude.
     bool                takeoffStraightUp   = pair.second->isTakeoffItem() && !_controllerVehicle->fixedWing();
+    // A takeoff without a coordinate (ArduPilot) has no leg of its own, so the climb starts the leg leaving home
+    const bool climbFromHome = pair.first == _settingsItem && _takeoffMissionItem &&
+                               !_takeoffMissionItem->specifiesCoordinate() && !_controllerVehicle->fixedWing();
+    // The only leg ending at home is the RTL leg; a multirotor flies it level and descends over home (RTL_ALT: #15495)
+    const bool returnLevel = pair.second == _settingsItem && _controllerVehicle->multiRotor();
 
     QGeoCoordinate      coord1              = pair.first->exitCoordinate();
     QGeoCoordinate      coord2              = pair.second->entryCoordinate();
     double              coord2AMSLAlt       = pair.second->amslEntryAlt();
-    double              coord1AMSLAlt       = takeoffStraightUp ? coord2AMSLAlt : pair.first->amslExitAlt();
+    double coord1AMSLAlt = pair.first->amslExitAlt();
+    if (takeoffStraightUp) {
+        coord1AMSLAlt = coord2AMSLAlt;
+    } else if (climbFromHome) {
+        coord1AMSLAlt = _takeoffMissionItem->amslExitAlt();
+    }
+    if (returnLevel) {
+        coord2AMSLAlt = coord1AMSLAlt;
+    }
 
     FlightPathSegment* segment =
         new FlightPathSegment(segmentTypeForPair(pair, mavlinkTerrainFrame), coord1, coord1AMSLAlt, coord2,
@@ -964,17 +983,27 @@ FlightPathSegment* MissionController::_createFlightPathSegmentWorker(VisualItemP
 
     if (takeoffStraightUp) {
         connect(pair.second, &VisualMissionItem::amslEntryAltChanged, segment, &FlightPathSegment::setCoord1AMSLAlt);
+    } else if (climbFromHome) {
+        connect(_takeoffMissionItem, &VisualMissionItem::amslExitAltChanged, segment,
+                &FlightPathSegment::setCoord1AMSLAlt);
     } else {
         connect(pair.first, &VisualMissionItem::amslExitAltChanged, segment, &FlightPathSegment::setCoord1AMSLAlt);
     }
     connect(pair.first,  &VisualMissionItem::exitCoordinateChanged,     segment,    &FlightPathSegment::setCoordinate1);
     connect(pair.second, &VisualMissionItem::entryCoordinateChanged,    segment,    &FlightPathSegment::setCoordinate2);
-    connect(pair.second, &VisualMissionItem::amslEntryAltChanged,       segment,    &FlightPathSegment::setCoord2AMSLAlt);
+    if (returnLevel) {
+        connect(pair.first, &VisualMissionItem::amslExitAltChanged, segment, &FlightPathSegment::setCoord2AMSLAlt);
+    } else {
+        connect(pair.second, &VisualMissionItem::amslEntryAltChanged, segment, &FlightPathSegment::setCoord2AMSLAlt);
+    }
 
     connect(pair.second, &VisualMissionItem::entryCoordinateChanged,    this,       &MissionController::_recalcMissionFlightStatusSignal, Qt::QueuedConnection);
     connect(pair.second, &VisualMissionItem::exitCoordinateChanged,     this,       &MissionController::_recalcMissionFlightStatusSignal, Qt::QueuedConnection);
 
     connect(segment,    &FlightPathSegment::totalDistanceChanged,       this,       &MissionController::recalcTerrainProfile,             Qt::QueuedConnection);
+    // A spline leg's length follows its curve, which changes with the neighbouring items
+    connect(segment, &FlightPathSegment::totalDistanceChanged, this,
+            &MissionController::_recalcMissionFlightStatusSignal, Qt::QueuedConnection);
     connect(segment,    &FlightPathSegment::coord1AMSLAltChanged,       this,       &MissionController::_recalcMissionFlightStatusSignal, Qt::QueuedConnection);
     connect(segment,    &FlightPathSegment::coord2AMSLAltChanged,       this,       &MissionController::_recalcMissionFlightStatusSignal, Qt::QueuedConnection);
     connect(segment,    &FlightPathSegment::amslTerrainHeightsChanged,  this,       &MissionController::recalcTerrainProfile,             Qt::QueuedConnection);
@@ -997,6 +1026,7 @@ FlightPathSegment* MissionController::_addFlightPathSegment(FlightPathSegmentHas
     }
 
     _simpleFlightPathSegments.append(segment);
+    _flightPathPairs.append(VisualItemPointerPair(pair.first, pair.second));
 
     return segment;
 }
@@ -1022,6 +1052,7 @@ void MissionController::_recalcFlightPathSegments(void)
 
     _missionStartsInVTOLMulticopterMode = false;
     _flightPathSegmentHashTable.clear();
+    _flightPathPairs.clear();
 
     _simpleFlightPathSegments.beginResetModel();
     _directionArrows.beginResetModel();
@@ -1190,6 +1221,8 @@ void MissionController::_recalcFlightPathSegments(void)
     // Anything left in the old table is an obsolete line object that can go
     qDeleteAll(oldSegmentTable);
 
+    _recalcSplinePaths();
+
     emit _recalcMissionFlightStatusSignal();
 
     emit recalcTerrainProfile();
@@ -1197,6 +1230,202 @@ void MissionController::_recalcFlightPathSegments(void)
         qCDebug(MissionControllerLog) << "splitSegmentSet:" << (_splitSegment != nullptr);
         emit splitSegmentChanged();
     }
+}
+
+namespace {
+
+// ArduPilot only carries velocity through a waypoint with no hold time (AC_WPNav fast_waypoint)
+bool isFlyThroughCommand(MAV_CMD command, double holdTime)
+{
+    return holdTime == 0 && (command == MAV_CMD_NAV_WAYPOINT || command == MAV_CMD_NAV_SPLINE_WAYPOINT);
+}
+
+/// Last leg flown inside a complex item, between its final two generated navigation commands
+struct ComplexItemExitLeg
+{
+    QGeoCoordinate approachCoord;  ///< No altitude: approachAlt and exitAlt are in the commands' own frame
+    double approachAlt = qQNaN();
+    double exitAlt = qQNaN();
+    bool flyThrough = false;
+    bool terrainFrame = false;
+};
+
+// ArduPilot leaves a complex item's final waypoint along the last leg flown inside it, and only carries velocity
+// out of a waypoint with no hold time (AC_WPNav fast_waypoint). The item's entry to exit chord is not that leg.
+bool complexItemExitLeg(VisualMissionItem* visualItem, ComplexItemExitLeg& exitLeg)
+{
+    ComplexMissionItem* complexItem = qobject_cast<ComplexMissionItem*>(visualItem);
+    if (!complexItem) {
+        return false;
+    }
+
+    QObject missionItemParent;
+    QList<MissionItem*> missionItems;
+    complexItem->appendMissionItems(missionItems, &missionItemParent);
+
+    const MissionItem* exitItem = nullptr;
+    const MissionItem* approachItem = nullptr;
+    for (auto it = missionItems.crbegin(); it != missionItems.crend() && !approachItem; ++it) {
+        if ((*it)->command() >= MAV_CMD_NAV_LAST) {
+            continue;
+        }
+        if (!exitItem) {
+            exitItem = *it;
+        } else {
+            approachItem = *it;
+        }
+    }
+    if (!exitItem || !approachItem || exitItem->frame() != approachItem->frame()) {
+        return false;
+    }
+    // A survey can end at a CONDITION_GATE rather than a waypoint, leaving no navigation command at its exit
+    const QGeoCoordinate exitCoord(exitItem->param5(), exitItem->param6());
+    if (exitCoord.distanceTo(visualItem->exitCoordinate()) > 0.1) {
+        return false;
+    }
+
+    exitLeg.approachCoord = QGeoCoordinate(approachItem->param5(), approachItem->param6());
+    exitLeg.approachAlt = approachItem->param7();
+    exitLeg.exitAlt = exitItem->param7();
+    exitLeg.flyThrough = isFlyThroughCommand(exitItem->command(), exitItem->param1());
+    exitLeg.terrainFrame = exitItem->frame() == MAV_FRAME_GLOBAL_TERRAIN_ALT;
+    return true;
+}
+
+// ArduPilot stops at a waypoint when the navigation command after it has no location, such as NAV_DELAY: a spline
+// arriving there finds no next target to aim at (ModeAuto::get_spline_from_cmd) and the leg leaving it starts from
+// rest (ModeAuto::set_next_wp). Such a command gets no flight path segment, so it is found in the full item list.
+QList<VisualMissionItem*> itemsBeforeNavigationStop(const QmlObjectListModel* visualItems)
+{
+    QList<VisualMissionItem*> stopItems;
+    VisualMissionItem* lastRouteItem = nullptr;
+    for (int i = 0; i < visualItems->count(); i++) {
+        VisualMissionItem* visualItem = visualItems->value<VisualMissionItem*>(i);
+        if (visualItem->specifiesCoordinate() && !visualItem->isStandaloneCoordinate()) {
+            lastRouteItem = visualItem;
+            continue;
+        }
+        const SimpleMissionItem* simpleItem = qobject_cast<SimpleMissionItem*>(visualItem);
+        if (lastRouteItem && simpleItem && !visualItem->specifiesCoordinate() &&
+            simpleItem->mavCommand() <= MAV_CMD_NAV_LAST) {
+            stopItems.append(lastRouteItem);
+        }
+    }
+    return stopItems;
+}
+
+}  // namespace
+
+// The spline leg arriving at a NAV_SPLINE_WAYPOINT depends on the items on either side of it, so the tangents
+// are derived from the whole ordered route rather than from a single segment's two endpoints.
+void MissionController::_recalcSplinePaths(void)
+{
+    QList<FlightPathSegment::SplinePoint> points;
+    QList<int> pairPointIndices;
+    const QList<VisualMissionItem*> stopItems = itemsBeforeNavigationStop(_visualItems);
+
+    for (int i = 0; i < _flightPathPairs.count(); i++) {
+        VisualMissionItem* originItem = _flightPathPairs[i].first;
+        VisualMissionItem* destinationItem = _flightPathPairs[i].second;
+        if (!originItem || !destinationItem) {
+            // An item was deleted; the segment rebuild it queued recomputes every spline
+            return;
+        }
+
+        const bool continuesPreviousLeg = i > 0 && _flightPathPairs[i - 1].second == originItem;
+        ComplexItemExitLeg exitLeg;
+        const bool hasExitLeg = _isSplineWaypointItem(destinationItem) && complexItemExitLeg(originItem, exitLeg);
+        if (!continuesPreviousLeg || !originItem->exitCoordinateSameAsEntry() || hasExitLeg) {
+            QGeoCoordinate exitCoord = originItem->exitCoordinate();
+            // A leg leaving home starts where its segment does, after any vertical climb (climbFromHome)
+            const FlightPathSegment* const homeSegment =
+                originItem == _settingsItem
+                    ? _flightPathSegmentHashTable.value(VisualItemPair(originItem, destinationItem), nullptr)
+                    : nullptr;
+            exitCoord.setAltitude(homeSegment ? homeSegment->coord1AMSLAlt() : originItem->amslExitAlt());
+            if (hasExitLeg) {
+                QGeoCoordinate approachCoord = exitLeg.approachCoord;
+                approachCoord.setAltitude(exitCoord.altitude() + exitLeg.approachAlt - exitLeg.exitAlt);
+                points.append({.coord = approachCoord,
+                               .navTarget = true,
+                               .terrainFrame = exitLeg.terrainFrame,
+                               .aglAlt = exitLeg.terrainFrame ? exitLeg.approachAlt : qQNaN()});
+            }
+            points.append(
+                {.coord = exitCoord,
+                 .spline = false,
+                 .flyThrough = !stopItems.contains(originItem) &&
+                               (hasExitLeg ? exitLeg.flyThrough : _isFlyThroughWaypointItem(originItem)),
+                 .navTarget = originItem != _settingsItem,
+                 .terrainFrame = hasExitLeg ? exitLeg.terrainFrame : _isTerrainFrameItem(originItem),
+                 .runStart = !continuesPreviousLeg && !hasExitLeg,
+                 .aglAlt = (hasExitLeg && exitLeg.terrainFrame) ? exitLeg.exitAlt : _terrainFrameAgl(originItem)});
+        }
+        QGeoCoordinate entryCoord = destinationItem->entryCoordinate();
+        entryCoord.setAltitude(destinationItem->amslEntryAlt());
+        points.append({.coord = entryCoord,
+                       .spline = _isSplineWaypointItem(destinationItem),
+                       .flyThrough = !stopItems.contains(destinationItem) && _isFlyThroughWaypointItem(destinationItem),
+                       .navTarget = destinationItem != _settingsItem,
+                       .terrainFrame = _isTerrainFrameItem(destinationItem),
+                       .aglAlt = _terrainFrameAgl(destinationItem)});
+        pairPointIndices.append(static_cast<int>(points.count() - 1));
+    }
+
+    bool anyPathChanged = false;
+    for (int i = 0; i < pairPointIndices.count(); i++) {
+        const VisualItemPair pair(_flightPathPairs[i].first.data(), _flightPathPairs[i].second.data());
+        FlightPathSegment* segment = _flightPathSegmentHashTable.value(pair, nullptr);
+        if (!segment) {
+            continue;
+        }
+        const int index = pairPointIndices[i];
+        anyPathChanged |= segment->setSplinePath(
+            points[index].spline ? FlightPathSegment::splineSegmentPath(points, index) : QVariantList());
+    }
+
+    if (anyPathChanged) {
+        emit splinePathsChanged();
+    }
+}
+
+QVariantList MissionController::splinePathFrom(VisualMissionItem* visualItem) const
+{
+    if (!visualItem || !visualItem->simpleFlightPathSegment()) {
+        return QVariantList();
+    }
+    return visualItem->simpleFlightPathSegment()->splinePath();
+}
+
+bool MissionController::_isSplineWaypointItem(VisualMissionItem* visualItem) const
+{
+    if (!_controllerVehicle || !_controllerVehicle->firmwarePlugin()->supportsSplineWaypoints(_controllerVehicle)) {
+        return false;
+    }
+    const SimpleMissionItem* simpleItem = qobject_cast<SimpleMissionItem*>(visualItem);
+    return simpleItem && simpleItem->mavCommand() == MAV_CMD_NAV_SPLINE_WAYPOINT;
+}
+
+// The leg arriving at the item is flown relative to terrain (ArduPilot AC_WPNav terrain_alt). A complex item
+// reports the frame of the waypoints it generates.
+bool MissionController::_isTerrainFrameItem(VisualMissionItem* visualItem)
+{
+    return visualItem->usesAltitudeFrame(QGroundControlQmlGlobal::AltitudeFrameTerrain);
+}
+
+double MissionController::_terrainFrameAgl(VisualMissionItem* visualItem)
+{
+    const SimpleMissionItem* simpleItem = qobject_cast<SimpleMissionItem*>(visualItem);
+    if (!simpleItem || !_isTerrainFrameItem(visualItem)) {
+        return qQNaN();
+    }
+    return simpleItem->missionItem().param7();
+}
+
+bool MissionController::_isFlyThroughWaypointItem(VisualMissionItem* visualItem)
+{
+    const SimpleMissionItem* simpleItem = qobject_cast<SimpleMissionItem*>(visualItem);
+    return simpleItem && isFlyThroughCommand(simpleItem->mavCommand(), simpleItem->missionItem().param1());
 }
 
 void MissionController::_recalcMissionFlightStatus()
@@ -1276,175 +1505,6 @@ void MissionController::_recalcChildItems(void)
                 currentParentItem->setHasCurrentChildItem(true);
             }
         }
-    }
-}
-
-void MissionController::_setupTreeModel(void)
-{
-    _visualItemsTree.beginResetModel();
-
-    _visualItemsTree.clear();
-
-    // ── Plan File group ──
-    _planFileGroupNode.setObjectName(tr("Plan Info"));
-    _visualItemsTree.appendItem(&_planFileGroupNode, QModelIndex(), QStringLiteral("planFileGroup"));
-
-    _planFileInfoMarker.setObjectName(QStringLiteral("planFileInfo"));
-    _visualItemsTree.appendItem(&_planFileInfoMarker,
-        _visualItemsTree.indexForObject(&_planFileGroupNode), QStringLiteral("planFileInfo"));
-
-    // ── Defaults group ──
-    _defaultsGroupNode.setObjectName(tr("Defaults"));
-    _visualItemsTree.appendItem(&_defaultsGroupNode, QModelIndex(), QStringLiteral("defaultsGroup"));
-
-    _defaultsInfoMarker.setObjectName(QStringLiteral("defaultsInfo"));
-    _visualItemsTree.appendItem(&_defaultsInfoMarker,
-        _visualItemsTree.indexForObject(&_defaultsGroupNode), QStringLiteral("defaultsInfo"));
-
-    // ── Mission Items group ──
-    _missionItemsGroupNode.setObjectName(tr("Mission Items"));
-    _visualItemsTree.appendItem(&_missionItemsGroupNode, QModelIndex(), QStringLiteral("missionGroup"));
-
-    // ── GeoFence group ──
-    _fenceGroupNode.setObjectName(tr("GeoFence"));
-    _visualItemsTree.appendItem(&_fenceGroupNode, QModelIndex(), QStringLiteral("fenceGroup"));
-
-    // Single marker child — delegate loads the full GeoFenceEditor
-    _fenceEditorMarker.setObjectName(QStringLiteral("fenceEditor"));
-    _visualItemsTree.appendItem(&_fenceEditorMarker,
-        _visualItemsTree.indexForObject(&_fenceGroupNode), QStringLiteral("fenceEditor"));
-
-    // ── Rally Points group ──
-    _rallyGroupNode.setObjectName(tr("Rally Points"));
-    _visualItemsTree.appendItem(&_rallyGroupNode, QModelIndex(), QStringLiteral("rallyGroup"));
-
-    // Marker child for the rally header / instructions
-    _rallyHeaderMarker.setObjectName(QStringLiteral("rallyHeader"));
-    _visualItemsTree.appendItem(&_rallyHeaderMarker,
-        _visualItemsTree.indexForObject(&_rallyGroupNode), QStringLiteral("rallyHeader"));
-
-    // ── Transform group ──
-    _transformGroupNode.setObjectName(tr("Transform"));
-    _visualItemsTree.appendItem(&_transformGroupNode, QModelIndex(), QStringLiteral("transformGroup"));
-
-    // Single marker child — delegate loads the inline TransformEditor
-    _transformEditorMarker.setObjectName(QStringLiteral("transformEditor"));
-    _visualItemsTree.appendItem(&_transformEditorMarker,
-        _visualItemsTree.indexForObject(&_transformGroupNode), QStringLiteral("transformEditor"));
-
-    _visualItemsTree.endResetModel();
-
-    // Capture persistent indexes after the reset so they aren't invalidated
-    _planFileGroupIndex  = QPersistentModelIndex(_visualItemsTree.indexForObject(&_planFileGroupNode));
-    _defaultsGroupIndex  = QPersistentModelIndex(_visualItemsTree.indexForObject(&_defaultsGroupNode));
-    _missionGroupIndex   = QPersistentModelIndex(_visualItemsTree.indexForObject(&_missionItemsGroupNode));
-    _fenceGroupIndex     = QPersistentModelIndex(_visualItemsTree.indexForObject(&_fenceGroupNode));
-    _rallyGroupIndex     = QPersistentModelIndex(_visualItemsTree.indexForObject(&_rallyGroupNode));
-    _transformGroupIndex = QPersistentModelIndex(_visualItemsTree.indexForObject(&_transformGroupNode));
-}
-
-//-----------------------------------------------------------------------------
-// Incremental tree model sync — Mission Items
-//-----------------------------------------------------------------------------
-
-void MissionController::_syncTreeMissionItemsInserted(const QModelIndex& parent, int first, int last)
-{
-    Q_UNUSED(parent);
-    for (int i = first; i <= last; i++) {
-        auto* item = _visualItems->value<VisualMissionItem*>(i);
-        if (item) {
-            _visualItemsTree.insertItem(i, item, _missionGroupIndex, QStringLiteral("missionItem"));
-        }
-    }
-}
-
-void MissionController::_syncTreeMissionItemsAboutToBeRemoved(const QModelIndex& parent, int first, int last)
-{
-    Q_UNUSED(parent);
-    // Remove in reverse order so indexes stay valid
-    for (int i = last; i >= first; i--) {
-        _visualItemsTree.removeAt(_missionGroupIndex, i);
-    }
-}
-
-void MissionController::_syncTreeMissionItemsReset(void)
-{
-    // removeChildren + appendItem each fire their own row-level signals scoped
-    // to _missionGroupIndex, so persistent indexes for other groups survive.
-    _visualItemsTree.removeChildren(_missionGroupIndex);
-
-    if (_visualItems) {
-        for (int i = 0; i < _visualItems->count(); i++) {
-            auto* item = _visualItems->value<VisualMissionItem*>(i);
-            if (item) {
-                _visualItemsTree.appendItem(item, _missionGroupIndex, QStringLiteral("missionItem"));
-            }
-        }
-    }
-}
-
-//-----------------------------------------------------------------------------
-// Incremental tree model sync — Rally Points
-//-----------------------------------------------------------------------------
-
-void MissionController::_syncTreeRallyPointsInserted(const QModelIndex& parent, int first, int last)
-{
-    Q_UNUSED(parent);
-    auto* rallyController = _masterController->rallyPointController();
-    if (!rallyController) return;
-
-    // If this is the first rally point, remove the header marker
-    if (first == 0 && _visualItemsTree.rowCount(_rallyGroupIndex) == 1) {
-        const QModelIndex child = _visualItemsTree.index(0, 0, _rallyGroupIndex);
-        if (_visualItemsTree.data(child, QmlObjectTreeModel::NodeTypeRole).toString() == QStringLiteral("rallyHeader")) {
-            _visualItemsTree.removeItem(child);
-        }
-    }
-
-    auto* pts = rallyController->points();
-    for (int i = first; i <= last; i++) {
-        _visualItemsTree.insertItem(i, (*pts)[i], _rallyGroupIndex, QStringLiteral("rallyItem"));
-    }
-}
-
-void MissionController::_syncTreeRallyPointsAboutToBeRemoved(const QModelIndex& parent, int first, int last)
-{
-    Q_UNUSED(parent);
-    for (int i = last; i >= first; i--) {
-        _visualItemsTree.removeAt(_rallyGroupIndex, i);
-    }
-}
-
-void MissionController::_syncTreeRallyPointsRemoved(const QModelIndex& parent, int first, int last)
-{
-    Q_UNUSED(parent);
-    Q_UNUSED(first);
-    Q_UNUSED(last);
-
-    // Re-add the header marker once the source model has finished removing rows
-    auto* rallyController = _masterController->rallyPointController();
-    if (rallyController && rallyController->points()->count() == 0) {
-        _rallyHeaderMarker.setObjectName(QStringLiteral("rallyHeader"));
-        _visualItemsTree.appendItem(&_rallyHeaderMarker, _rallyGroupIndex, QStringLiteral("rallyHeader"));
-    }
-}
-
-void MissionController::_syncTreeRallyPointsReset(void)
-{
-    // removeChildren + appendItem each fire their own row-level signals scoped
-    // to _rallyGroupIndex, so persistent indexes for other groups survive.
-    _visualItemsTree.removeChildren(_rallyGroupIndex);
-
-    // Repopulate — either rally items or the header marker
-    auto* rallyController = _masterController->rallyPointController();
-    if (rallyController && rallyController->points()->count() > 0) {
-        auto* pts = rallyController->points();
-        for (int i = 0; i < pts->count(); i++) {
-            _visualItemsTree.appendItem((*pts)[i], _rallyGroupIndex, QStringLiteral("rallyItem"));
-        }
-    } else {
-        _rallyHeaderMarker.setObjectName(QStringLiteral("rallyHeader"));
-        _visualItemsTree.appendItem(&_rallyHeaderMarker, _rallyGroupIndex, QStringLiteral("rallyHeader"));
     }
 }
 
@@ -1529,27 +1589,6 @@ void MissionController::_initAllVisualItems(void)
     connect(_visualItems, &QmlObjectListModel::dirtyChanged, this, &MissionController::_visualItemsDirtyChanged);
     connect(_visualItems, &QmlObjectListModel::countChanged, this, &MissionController::containsItemsChanged);
 
-    // Connect for incremental tree model sync
-    connect(_visualItems, &QAbstractItemModel::rowsInserted, this, &MissionController::_syncTreeMissionItemsInserted);
-    connect(_visualItems, &QAbstractItemModel::rowsAboutToBeRemoved, this, &MissionController::_syncTreeMissionItemsAboutToBeRemoved);
-    connect(_visualItems, &QAbstractItemModel::modelReset, this, &MissionController::_syncTreeMissionItemsReset);
-
-    // Populate tree's mission group from current _visualItems
-    _syncTreeMissionItemsReset();
-
-    // Connect rally controller for incremental tree model sync
-    auto* rallyController = _masterController->rallyPointController();
-    if (rallyController) {
-        auto* pts = rallyController->points();
-        connect(pts, &QAbstractItemModel::rowsInserted, this, &MissionController::_syncTreeRallyPointsInserted);
-        connect(pts, &QAbstractItemModel::rowsAboutToBeRemoved, this, &MissionController::_syncTreeRallyPointsAboutToBeRemoved);
-        connect(pts, &QAbstractItemModel::rowsRemoved, this, &MissionController::_syncTreeRallyPointsRemoved);
-        connect(pts, &QAbstractItemModel::modelReset, this, &MissionController::_syncTreeRallyPointsReset);
-
-        // Populate any existing rally points
-        _syncTreeRallyPointsReset();
-    }
-
     emit visualItemsReset();
     emit containsItemsChanged();
     emit plannedHomePositionChanged(plannedHomePosition());
@@ -1574,21 +1613,6 @@ void MissionController::_deinitAllVisualItems(void)
 
     disconnect(_visualItems, &QmlObjectListModel::dirtyChanged, this, &MissionController::_visualItemsDirtyChanged);
     disconnect(_visualItems, &QmlObjectListModel::countChanged, this, &MissionController::containsItemsChanged);
-
-    // Disconnect incremental tree model sync
-    disconnect(_visualItems, &QAbstractItemModel::rowsInserted, this, &MissionController::_syncTreeMissionItemsInserted);
-    disconnect(_visualItems, &QAbstractItemModel::rowsAboutToBeRemoved, this, &MissionController::_syncTreeMissionItemsAboutToBeRemoved);
-    disconnect(_visualItems, &QAbstractItemModel::modelReset, this, &MissionController::_syncTreeMissionItemsReset);
-
-    // Disconnect rally controller tree model sync
-    auto* rallyController = _masterController->rallyPointController();
-    if (rallyController) {
-        auto* pts = rallyController->points();
-        disconnect(pts, &QAbstractItemModel::rowsInserted, this, &MissionController::_syncTreeRallyPointsInserted);
-        disconnect(pts, &QAbstractItemModel::rowsAboutToBeRemoved, this, &MissionController::_syncTreeRallyPointsAboutToBeRemoved);
-        disconnect(pts, &QAbstractItemModel::rowsRemoved, this, &MissionController::_syncTreeRallyPointsRemoved);
-        disconnect(pts, &QAbstractItemModel::modelReset, this, &MissionController::_syncTreeRallyPointsReset);
-    }
 }
 
 void MissionController::_initVisualItem(VisualMissionItem* visualItem)
@@ -1596,6 +1620,14 @@ void MissionController::_initVisualItem(VisualMissionItem* visualItem)
     setDirty(false);
 
     connect(visualItem, &VisualMissionItem::specifiesCoordinateChanged,                 this, &MissionController::_recalcFlightPathSegmentsSignal,  Qt::QueuedConnection);
+    connect(visualItem, &VisualMissionItem::entryCoordinateChanged, this, &MissionController::_recalcSplinePathsSignal,
+            Qt::QueuedConnection);
+    connect(visualItem, &VisualMissionItem::exitCoordinateChanged, this, &MissionController::_recalcSplinePathsSignal,
+            Qt::QueuedConnection);
+    connect(visualItem, &VisualMissionItem::amslEntryAltChanged, this, &MissionController::_recalcSplinePathsSignal,
+            Qt::QueuedConnection);
+    connect(visualItem, &VisualMissionItem::amslExitAltChanged, this, &MissionController::_recalcSplinePathsSignal,
+            Qt::QueuedConnection);
     connect(visualItem, &VisualMissionItem::specifiedFlightSpeedChanged,                this, &MissionController::_recalcMissionFlightStatusSignal, Qt::QueuedConnection);
     connect(visualItem, &VisualMissionItem::specifiedGimbalYawChanged,                  this, &MissionController::_recalcMissionFlightStatusSignal, Qt::QueuedConnection);
     connect(visualItem, &VisualMissionItem::specifiedGimbalPitchChanged,                this, &MissionController::_recalcMissionFlightStatusSignal, Qt::QueuedConnection);
@@ -1610,6 +1642,11 @@ void MissionController::_initVisualItem(VisualMissionItem* visualItem)
         SimpleMissionItem* simpleItem = qobject_cast<SimpleMissionItem*>(visualItem);
         if (simpleItem) {
             connect(&simpleItem->missionItem()._commandFact, &Fact::valueChanged, this, &MissionController::_itemCommandChanged);
+            // The hold time (param1) decides whether a spline leg carries velocity through the waypoint
+            connect(&simpleItem->missionItem()._param1Fact, &Fact::valueChanged, this,
+                    &MissionController::_recalcSplinePathsSignal, Qt::QueuedConnection);
+            connect(simpleItem, &SimpleMissionItem::loiterDistanceChanged, this,
+                    &MissionController::_recalcMissionFlightStatusSignal, Qt::QueuedConnection);
             // The altitude frame drives segmentTypeForPair, and segment type is immutable once created
             connect(simpleItem, &SimpleMissionItem::altitudeFrameChanged, this,
                     &MissionController::_recalcFlightPathSegmentsSignal, Qt::QueuedConnection);
@@ -1624,6 +1661,12 @@ void MissionController::_initVisualItem(VisualMissionItem* visualItem)
             connect(complexItem, &ComplexMissionItem::minAMSLAltitudeChanged,       this, &MissionController::_recalcMissionFlightStatusSignal, Qt::QueuedConnection);
             connect(complexItem, &ComplexMissionItem::maxAMSLAltitudeChanged,       this, &MissionController::_recalcMissionFlightStatusSignal, Qt::QueuedConnection);
             connect(complexItem, &ComplexMissionItem::isIncompleteChanged,          this, &MissionController::_recalcFlightPathSegmentsSignal,  Qt::QueuedConnection);
+            // A spline leaving the item follows its last generated leg and exit hold time, which can change without
+            // moving the exit coordinate
+            connect(complexItem, &ComplexMissionItem::complexDistanceChanged, this,
+                    &MissionController::_recalcSplinePathsSignal, Qt::QueuedConnection);
+            connect(complexItem, &ComplexMissionItem::lastSequenceNumberChanged, this,
+                    &MissionController::_recalcSplinePathsSignal, Qt::QueuedConnection);
         } else {
             qWarning() << "ComplexMissionItem not found";
         }
@@ -1634,7 +1677,7 @@ void MissionController::_deinitVisualItem(VisualMissionItem* visualItem)
 {
     // Disconnect only signals connected to this MissionController, not all receivers.
     // A full wildcard disconnect(obj, 0, 0, 0) tears out internal destroyed-signal
-    // connections that Qt (and the tree/list models) rely on for cleanup.
+    // connections that Qt (and the list models) rely on for cleanup.
     disconnect(visualItem, nullptr, this, nullptr);
 }
 

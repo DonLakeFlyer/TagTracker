@@ -18,6 +18,8 @@ qgc_add_cmake_contract_test(CompilerWarningsWerrorOn compiler-warnings-on)
 qgc_add_cmake_contract_test(CompilerWarningsWerrorOff compiler-warnings-off)
 qgc_add_cmake_contract_test(CompilerWarningsProjectTargets compiler-warnings-project-targets)
 qgc_add_cmake_contract_test(UnityProjectTargets unity-project-targets)
+qgc_add_cmake_contract_test(AutogenProjectTargetsStandard autogen-project-targets-standard)
+qgc_add_cmake_contract_test(AutogenProjectTargetsCustom autogen-project-targets-custom)
 qgc_add_cmake_contract_test(CoverageProjectTargets coverage-project-targets)
 qgc_add_cmake_contract_test(CoverageCleanWithoutGcovr coverage-clean-without-gcovr)
 qgc_add_cmake_contract_test(SanitizerProjectTargets sanitizer-project-targets)
@@ -25,13 +27,17 @@ qgc_add_cmake_contract_test(CoverageClean coverage-clean)
 qgc_add_cmake_contract_test(HelpersCpmAdded helpers-cpm-added)
 qgc_add_cmake_contract_test(HelpersBigResources helpers-big-resources)
 qgc_add_cmake_contract_test(HelpersCcachePch helpers-ccache-pch)
+qgc_add_cmake_contract_test(HelpersSccachePch helpers-sccache-pch)
+qgc_add_cmake_contract_test(HelpersMsvcLinker helpers-msvc-linker)
 qgc_add_cmake_contract_test(HelpersMoccacheTargets helpers-moccache-targets)
 qgc_add_cmake_contract_test(HelpersRccLauncher helpers-rcc-launcher)
 qgc_add_cmake_contract_test(HelpersWriteIfChanged helpers-write-if-changed)
 qgc_add_cmake_contract_test(PythonVenvStaleCache python-venv-stale-cache)
 qgc_add_cmake_contract_test(QmlCodegenValid qml-codegen-valid)
 qgc_add_cmake_contract_test(QmlCodegenConfigureValid qml-codegen-configure-valid)
+qgc_add_cmake_contract_test(QmlCodegenConfigureListOutputs qml-codegen-configure-list-outputs)
 qgc_add_cmake_contract_test(QGCTestTimeoutZero qgc-test-timeout-zero)
+qgc_add_cmake_contract_test(QGCTestShards qgc-test-shards)
 
 qgc_add_expected_failure_test(
     NAME CMake.CustomDirEscape
@@ -51,18 +57,33 @@ set_tests_properties(
         FAIL_REGULAR_EXPRESSION "ASSERT|FATAL_ERROR|CMake Error"
 )
 
+add_test(
+    NAME CMake.GitSparseCheckout COMMAND "${CMAKE_COMMAND}" -P
+                                         "${CMAKE_CURRENT_SOURCE_DIR}/test_git_sparse_checkout.cmake"
+)
+set_tests_properties(
+    CMake.GitSparseCheckout
+    PROPERTIES
+        LABELS "CMake;Unit"
+        FAIL_REGULAR_EXPRESSION "ASSERT|FATAL_ERROR|CMake Error"
+        SKIP_REGULAR_EXPRESSION "QGC_TEST_SKIPPED"
+)
+
 set(_qgc_expected_failure_cases
     "QmlCodegenMissingNames|qml-codegen-missing-names|QML_NAMES is required"
+    "QmlCodegenListOutputsWithNames|qml-codegen-list-outputs-with-names|LIST_OUTPUTS are mutually exclusive"
     "QmlCodegenMissingPython|qml-codegen-missing-python|Python3::Interpreter target is required"
     "QmlCodegenUnknownArgument|qml-codegen-unknown-argument|unknown arguments"
     "QmlCodegenDuplicateOutput|qml-codegen-duplicate-output|contains duplicate outputs"
     "QmlCodegenEscapedOutput|qml-codegen-escaped-output|must stay under OUTPUT_DIR"
     "QmlCodegenOutputOutsideBuild|qml-codegen-output-outside-build|OUTPUT_DIR must stay under CMAKE_BINARY_DIR"
     "QmlCodegenConfigureMissingOutput|qml-codegen-configure-missing-output|did not produce declared output"
+    "QmlCodegenBuildDependsOverlap|qml-codegen-build-depends-overlap|BUILD_DEPENDS entry is also in DEPENDS"
     "QGCTestUnknownArgument|qgc-test-unknown-argument|unknown arguments"
     "QGCTestConflictingSerialization|qgc-test-conflicting-serialization|SERIAL and RESOURCE_LOCK are mutually exclusive"
     "QGCTestMissingTimeout|qgc-test-missing-timeout|missing values for"
     "QGCTestUnsafeName|qgc-test-unsafe-name|test name contains unsafe characters"
+    "QGCTestInvalidShards|qgc-test-invalid-shards|SHARDS must be an integer greater than 1"
     "QGCTestInvalidParallelLevel|qgc-test-invalid-parallel-level|QGC_TEST_PARALLEL_LEVEL must be a positive integer"
     "CoverageInvalidThreshold|coverage-invalid-threshold|must be an integer from 0 through 100"
     "CoverageReleaseRequest|coverage-release-request|Code coverage requires a Debug build"
@@ -72,6 +93,7 @@ set(_qgc_expected_failure_cases
     "HelpersCpmInvalidName|helpers-cpm-invalid-name|exactly one valid CPM package name is required"
     "HelpersJsonUnknownArgument|helpers-json-unknown-argument|unknown arguments"
     "HelpersJsonEscapedPattern|helpers-json-escaped-pattern|PATTERN must remain under the current source directory"
+    "PythonVenvMissingUv|python-venv-missing-uv|uv was not found"
 )
 # <test name>|<ModuleContracts TEST_CASE>|<expected diagnostic>
 foreach(qgc_failure_case IN LISTS _qgc_expected_failure_cases)
@@ -97,6 +119,16 @@ add_test(
         "${CMAKE_CURRENT_SOURCE_DIR}/run_multi_config_test.cmake"
 )
 set_tests_properties(CMake.QGCTestMultiConfig PROPERTIES LABELS "CMake;Unit")
+
+add_test(
+    NAME CMake.CheckResultCache
+    COMMAND
+        "${CMAKE_COMMAND}" "-DQGC_MODULE_DIR=${PROJECT_SOURCE_DIR}/cmake" "-DGENERATOR=${CMAKE_GENERATOR}"
+        "-DFIXTURE_SOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}/fixtures/CheckResultCache"
+        "-DFIXTURE_BINARY_DIR=${CMAKE_CURRENT_BINARY_DIR}/CheckResultCache" -P
+        "${CMAKE_CURRENT_SOURCE_DIR}/run_check_result_cache_test.cmake"
+)
+set_tests_properties(CMake.CheckResultCache PROPERTIES LABELS "CMake;Unit")
 
 add_test(
     NAME CMake.MoccacheLauncherStable

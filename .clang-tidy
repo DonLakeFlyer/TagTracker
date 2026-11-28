@@ -2,31 +2,20 @@
 # Clang-Tidy configuration for C++20 and Qt 6
 
 ---
+# Bug, analyzer, and performance checks only (tools/analyzers/README.md#check-policy); the excluded ones flag:
+# - any adjacent parameters of one type, exceptions in code that never throws, and QObjects their parent deletes;
+# - one QGC idiom each: `1 << n` flag values, static Qt objects and logging categories, enums wider than one byte.
 Checks: >
   -*,
   bugprone-*,
+  clang-analyzer-*,
+  performance-*,
   -bugprone-easily-swappable-parameters,
   -bugprone-exception-escape,
-  clang-analyzer-*,
   -clang-analyzer-cplusplus.NewDeleteLeaks,
-  modernize-*,
-  -modernize-use-trailing-return-type,
-  -modernize-avoid-c-arrays,
-  -modernize-use-default-member-init,
-  performance-*,
-  readability-*,
-  -readability-magic-numbers,
-  -readability-identifier-length,
-  -readability-function-cognitive-complexity,
-  cppcoreguidelines-*,
-  -cppcoreguidelines-avoid-magic-numbers,
-  -cppcoreguidelines-pro-bounds-pointer-arithmetic,
-  -cppcoreguidelines-pro-bounds-array-to-pointer-decay,
-  -cppcoreguidelines-pro-type-vararg,
-  -cppcoreguidelines-pro-type-static-cast-downcast,
-  -cppcoreguidelines-avoid-const-or-ref-data-members,
-  -cppcoreguidelines-owning-memory,
-  -cppcoreguidelines-non-private-member-variables-in-classes,
+  -bugprone-signed-bitwise,
+  -bugprone-throwing-static-initialization,
+  -performance-enum-size,
 
 # Promote high-signal bug classes to errors; everything else stays a warning.
 WarningsAsErrors: >
@@ -39,44 +28,12 @@ WarningsAsErrors: >
   clang-analyzer-cplusplus.Move
 
 CheckOptions:
-  # Naming conventions (match QGC style)
-  - key: readability-identifier-naming.ClassCase
-    value: CamelCase
-  - key: readability-identifier-naming.StructCase
-    value: CamelCase
-  - key: readability-identifier-naming.EnumCase
-    value: CamelCase
-  - key: readability-identifier-naming.FunctionCase
-    value: camelBack
-  - key: readability-identifier-naming.VariableCase
-    value: camelBack
-  - key: readability-identifier-naming.PrivateMethodCase
-    value: camelBack
-  - key: readability-identifier-naming.PrivateMethodPrefix
-    value: '_'
-  - key: readability-identifier-naming.PrivateMemberPrefix
-    value: '_'
-  - key: readability-identifier-naming.ProtectedMemberPrefix
-    value: '_'
-  - key: readability-identifier-naming.ConstexprVariableCase
-    value: CamelCase
-
-  # Modernization options
-  - key: modernize-use-nullptr.NullMacros
-    value: 'NULL'
-  - key: modernize-loop-convert.MinConfidence
-    value: 'reasonable'
-
-  # Performance options
   - key: performance-for-range-copy.WarnOnAllAutoCopies
     value: 'true'
-  - key: performance-move-const-arg.CheckTriviallyCopyableMove
-    value: 'true'
 
-  # Readability options
-  - key: readability-braces-around-statements.ShortStatementLines
-    value: '0'  # Always require braces
-
+# A config file cannot name the checkout, so this also matches a dependency's src/, test/, or tools/ directory;
+# tools/analyze.py anchors it to the checkout (--header-filter). ExcludeHeaderFilterRegex is not used because
+# clang-tidy and clangd 18 reject a config file that has it.
 HeaderFilterRegex: '^.*/(src|test|tools)/.*\.(h|hpp)$'
 FormatStyle: file
 ...

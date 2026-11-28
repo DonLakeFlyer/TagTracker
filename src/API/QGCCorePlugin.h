@@ -17,11 +17,9 @@ class QGCOptions;
 class QGeoPositionInfoSource;
 class QmlObjectListModel;
 class QQmlApplicationEngine;
-class QQuickItem;
 class SettingsManager;
 class Vehicle;
 class VideoReceiver;
-class VideoSink;
 class FactValueGrid;
 typedef struct __mavlink_message mavlink_message_t;
 
@@ -125,12 +123,9 @@ public:
     /// Allows the plugin to override the creation of the root (native) window.
     virtual void createRootWindow(QQmlApplicationEngine *qmlEngine);
 
-    /// Allows the plugin to override the creation of VideoReceiver.
+    /// Creates the receiver of every network video stream; USB cameras don't use it. The default follows the Video
+    /// backend setting (VideoBackend::createReceiver()). An override is asked whatever that setting.
     virtual VideoReceiver *createVideoReceiver(QObject *parent);
-    /// Allows the plugin to override the creation of VideoSink.
-    virtual void *createVideoSink(QQuickItem *widget, QObject *parent);
-    /// Allows the plugin to override the release of VideoSink.
-    virtual void releaseVideoSink(void *sink);
 
     /// Allows the plugin to see all mavlink traffic to a vehicle
     /// @return true: Allow vehicle to continue processing, false: Vehicle should not process message

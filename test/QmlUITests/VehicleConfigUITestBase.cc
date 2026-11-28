@@ -130,11 +130,13 @@ void VehicleConfigUITestBase::clickThroughAllComponents(Vehicle *vehicle, const 
         const QString cleanName  = QString(comp->name()).remove(QLatin1Char(' '));
         const QString buttonName = QStringLiteral("vehicleConfig_comp_") + cleanName;
 
-        QQuickItem *btn = findVisibleItem(_rootItem, buttonName, 2000);
-        if (!btn) {
-            // Component may be hidden (e.g. optional peripheral not present) – skip silently
+        // VehicleConfigView.qml _componentVisible(): components without a setup page are hidden
+        if (comp->setupSource().isEmpty()) {
             continue;
         }
+
+        QQuickItem* btn = findVisibleItem(_rootItem, buttonName, 2000);
+        QVERIFY2(btn, qPrintable(QStringLiteral("%1Sidebar button %2 not visible").arg(prefix, buttonName)));
 
         clickSidebarButton(buttonName);
         if (QTest::currentTestFailed()) return;
@@ -151,14 +153,27 @@ void VehicleConfigUITestBase::clickThroughAllComponents(Vehicle *vehicle, const 
         if (QTest::currentTestFailed()) return;
 
         // Click each section button in the expanded tree and verify the page
-        // shows content for that section
+        // shows content for that section. A single section gets no sub-items (hasSections).
         const QStringList sectionIds = comp->sectionIds();
+        if (sectionIds.size() < 2) {
+            continue;
+        }
         for (const QString &sectionId : sectionIds) {
             // Matches objectName in VehicleConfigView.qml: "vehicleConfig_section_" + id without spaces
             const QString sectionButtonName =
                 QStringLiteral("vehicleConfig_section_") + QString(sectionId).remove(QLatin1Char(' '));
-            if (!findVisibleItem(_rootItem, sectionButtonName, 250)) {
-                // Section hidden by sectionVisible() filtering – skip silently
+            // The expanded component creates every section button; with its page loaded, the ones
+            // filtered out by sectionVisible() exist but stay hidden
+            QQuickItem* sectionButton = nullptr;
+            const bool sectionButtonCreated = QTest::qWaitFor(
+                [&] {
+                    sectionButton = findItem(_rootItem, sectionButtonName);
+                    return sectionButton != nullptr;
+                },
+                2000);
+            QVERIFY2(sectionButtonCreated,
+                     qPrintable(QStringLiteral("%1Section button %2 not created").arg(prefix, sectionButtonName)));
+            if (!sectionButton->isVisible()) {
                 continue;
             }
             clickSidebarButton(sectionButtonName);
@@ -213,12 +228,19 @@ void VehicleConfigUITestBase::clickThroughAllComponentsAllLocales(Vehicle *vehic
     ignoreLogMessage("API.QGCApplication", QtWarningMsg,
                      QRegularExpression(QStringLiteral("Error loading json localization for .*")));
 
+    // Fact announces the restart before the new language loads, so the notice is worded in the language
+    // in effect when the setting changes: match its current translation, not the English source
+    const auto expectRestartNotice = [this] {
+        expectAppMessage(QRegularExpression(
+            QRegularExpression::escape(Fact::tr("Restart application for changes to take effect."))));
+    };
+
     // The stored locale is machine-dependent: force English so the first pass and
     // the anchor text capture are actually English.
     // Language is a reboot-required setting: each change announces a restart via
     // an app message dialog which must be dismissed before clicking the UI.
     if (languageFact->rawValue().toInt() != QLocale::English) {
-        expectAppMessage(QRegularExpression(QStringLiteral("Restart application for changes to take effect")));
+        expectRestartNotice();
         languageFact->setRawValue(QLocale::English);
         QVERIFY2(acceptDialog(5000), "Restart-required dialog never shown after switching language to English");
         verifyExpectedLogMessage();
@@ -232,12 +254,12 @@ void VehicleConfigUITestBase::clickThroughAllComponentsAllLocales(Vehicle *vehic
     // to actually retranslate the UI (not just flip the setting)
     clickSidebarButton(QStringLiteral("vehicleConfig_comp_Sensors"));
     if (QTest::currentTestFailed()) return;
-    QPointer<QQuickItem> anchor = findVisibleItem(_rootItem, QStringLiteral("sensorsSetup_calibrateCompass"), 3000);
-    QVERIFY2(anchor, "Calibrate Compass language anchor not found");
+    QPointer<QQuickItem> anchor = findVisibleItem(_rootItem, languageAnchorObjectName(), 3000);
+    QVERIFY2(anchor, "Language anchor not found");
     const QString englishAnchorText = anchor->property("text").toString();
 
     qgcApp()->resetRebootMessageDebounce();
-    expectAppMessage(QRegularExpression(QStringLiteral("Restart application for changes to take effect")));
+    expectRestartNotice();
     languageFact->setRawValue(QLocale::Chinese);
     QVERIFY2(acceptDialog(5000), "Restart-required dialog never shown after switching language to Chinese");
     verifyExpectedLogMessage();
@@ -256,7 +278,7 @@ void VehicleConfigUITestBase::clickThroughAllComponentsAllLocales(Vehicle *vehic
     if (languageFact->rawValue() != savedLanguage) {
         // showRebootAppMessage() debounces repeats: reset so the restore change shows its own dialog
         qgcApp()->resetRebootMessageDebounce();
-        expectAppMessage(QRegularExpression(QStringLiteral("Restart application for changes to take effect")));
+        expectRestartNotice();
         languageFact->setRawValue(savedLanguage);
         QVERIFY2(acceptDialog(5000), "Restart-required dialog never shown after restoring language");
         verifyExpectedLogMessage();
@@ -265,12 +287,17 @@ void VehicleConfigUITestBase::clickThroughAllComponentsAllLocales(Vehicle *vehic
     // The saved language may itself be non-English, so only verify retranslation
     // back to the English anchor when it renders English
     if (savedLanguage.toInt() == QLocale::English) {
-        QPointer<QQuickItem> restoredAnchor = findVisibleItem(_rootItem, QStringLiteral("sensorsSetup_calibrateCompass"), 3000);
+        QPointer<QQuickItem> restoredAnchor = findVisibleItem(_rootItem, languageAnchorObjectName(), 3000);
         if (restoredAnchor) {
             QVERIFY2(QTest::qWaitFor([&] { return restoredAnchor && (restoredAnchor->property("text").toString() == englishAnchorText); }, 3000),
                      "UI text did not return to English after restoring language");
         }
     }
+}
+
+QString VehicleConfigUITestBase::languageAnchorObjectName() const
+{
+    return QStringLiteral("sensorsSetup_calibrateCompass");
 }
 
 void VehicleConfigUITestBase::waitForParamRefreshQuiet(Vehicle *vehicle)

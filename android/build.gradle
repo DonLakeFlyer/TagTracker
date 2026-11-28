@@ -22,7 +22,7 @@ dependencies {
     implementation fileTree(dir: 'libs', include: ['*.jar', '*.aar'])
     //noinspection GradleDependency
     implementation 'androidx.core:core:1.18.0'
-    implementation 'com.github.mik3y:usb-serial-for-android:3.10.0'
+    implementation 'com.github.mik3y:usb-serial-for-android:3.12.0'
     testImplementation 'junit:junit:4.13.2'
 }
 
@@ -73,8 +73,8 @@ android {
             res.srcDirs = [qtAndroidDir + '/res', 'res']
             resources.srcDirs = ['resources']
             renderscript.srcDirs = ['src']
-            // CMake stages GStreamer's fonts and CA bundle into <CMAKE_BINARY_DIR>/extra_assets, the sibling of the
-            // Gradle project dir (see resolveCpmJavaSourceDir); missing asset dirs are ignored.
+            // CMake stages GStreamer's CA bundle and license notice into <CMAKE_BINARY_DIR>/extra_assets, the
+            // sibling of the Gradle project dir (see resolveCpmJavaSourceDir); missing asset dirs are ignored.
             assets.srcDirs = ['assets', '../extra_assets']
             jniLibs.srcDirs = ['libs']
         }
@@ -90,6 +90,21 @@ android {
 
     buildFeatures {
         buildConfig = true
+    }
+
+    testOptions {
+        // Let JVM unit tests call android.jar stubs such as android.util.Log, which otherwise throw.
+        unitTests.returnDefaultValues = true
+        unitTests.all {
+            // QGCUsbSerialDeviceFilterTest reads it, so a change to it has to run the tests again.
+            inputs.file('res/xml/device_filter.xml')
+            // Gradle prints only the class and line of a failed test's exception otherwise, without what the test
+            // expected and what it got.
+            testLogging {
+                events 'failed'
+                exceptionFormat = 'full'
+            }
+        }
     }
 
     compileOptions {
