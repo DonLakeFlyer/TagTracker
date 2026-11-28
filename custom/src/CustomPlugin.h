@@ -141,6 +141,7 @@ private slots:
     void _controllerHeartbeatFailed(void);
     void _setControllerCpuThrottle(uint8_t flags, uint8_t sinceBootFlags);
     void _stopDetectionOnDisarmed(bool armed);
+    void _vehicleAdded(void);
     bool _validateAtLeastOneTagSelected();
     bool _validatePythonCollectionAllowed();
     bool _validateVehicleAvailable();
@@ -150,7 +151,7 @@ private:
     void    _handleUavrtPulse           (Vehicle* vehicle, const mavlink_tunnel_t& tunnel);
     void    _handlePythonPulse          (const mavlink_tunnel_t& tunnel);
     void    _handleDetectorHeartbeat    (const mavlink_tunnel_t& tunnel);
-    void    _handleTunnelHeartbeat      (const mavlink_tunnel_t& tunnel);
+    void    _handleTunnelHeartbeat      (const LinkInterface* link, const mavlink_tunnel_t& tunnel);
     void    _handleBearingResult        (const mavlink_tunnel_t& tunnel);
     void    _handleCollectionStatus     (const mavlink_tunnel_t& tunnel);
     void    _handleOperationProgress    (const mavlink_tunnel_t& tunnel);
@@ -169,6 +170,8 @@ private:
     /// Fire-and-forget tunnel frame outside a state machine; false if no compatible link.
     bool    _sendTunnelFrame            (const void* payload, size_t size);
     bool    _sendTunnelFrame            (Vehicle* vehicle, const void* payload, size_t size);
+    void    _pairTelemetryForFolder     (const QString& folderPath);
+    void    _resumePulseLogIfNeeded     (void);
 
     bool                    _activeRotation     = false;
     bool                    _rotationInProgress = false;
@@ -187,6 +190,9 @@ private:
     bool                    _pythonWrongModeReported = false;
     bool                    _detectionStartRequested = false;   // survey start requested, heartbeat not yet Detecting
     bool                    _stopDetectionPending = false;      // disarmed during that window; stop once controller reports Detecting
+    bool                    _startDetectionRunning = false;     // Start Detection state machine still running
+    bool                    _stopDetectionRequested = false;    // stop sent, heartbeat not yet out of Detecting
+    bool                    _pulseLogResumeFailed = false;      // resume failed; retry on next status change
 
     QmlObjectListModel      _rotationInfoList;
 
