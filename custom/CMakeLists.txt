@@ -125,6 +125,7 @@ qgc_configure_target(CustomControlsModule)
 qgc_set_qt_resource_alias(
     ${CMAKE_CURRENT_SOURCE_DIR}/src/CustomGuidedActionAutoDetection.qml
     ${CMAKE_CURRENT_SOURCE_DIR}/src/CustomGuidedActionStartRotation.qml
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/CustomGuidedActionStartGrid.qml
     ${CMAKE_CURRENT_SOURCE_DIR}/src/CustomGuidedActionStartStopDetection.qml
     ${CMAKE_CURRENT_SOURCE_DIR}/src/RotationRose.qml
     ${CMAKE_CURRENT_SOURCE_DIR}/src/SimpleRotationView.qml
@@ -139,6 +140,7 @@ qt_add_qml_module(CustomControlsModule
     QML_FILES
         ${CMAKE_CURRENT_SOURCE_DIR}/src/CustomGuidedActionAutoDetection.qml
         ${CMAKE_CURRENT_SOURCE_DIR}/src/CustomGuidedActionStartRotation.qml
+        ${CMAKE_CURRENT_SOURCE_DIR}/src/CustomGuidedActionStartGrid.qml
         ${CMAKE_CURRENT_SOURCE_DIR}/src/CustomGuidedActionStartStopDetection.qml
         ${CMAKE_CURRENT_SOURCE_DIR}/src/RotationRose.qml
         ${CMAKE_CURRENT_SOURCE_DIR}/src/SimpleRotationView.qml
@@ -152,6 +154,10 @@ qt_add_qml_module(CustomControlsModule
 # ============================================================================
 
 set(CUSTOM_SOURCES
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/AutoGrid/AutoGridPreview.cc
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/AutoGrid/AutoGridPreview.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/AutoGrid/AutoGridSurveyBuilder.cc
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/AutoGrid/AutoGridSurveyBuilder.h
     ${CMAKE_CURRENT_SOURCE_DIR}/src/CompanionLogDownloader.cc
     ${CMAKE_CURRENT_SOURCE_DIR}/src/CompanionLogDownloader.h
     ${CMAKE_CURRENT_SOURCE_DIR}/src/CSVLogManager.cc
@@ -188,6 +194,8 @@ set(CUSTOM_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/src/TelemetryPairing.h
     ${CMAKE_CURRENT_SOURCE_DIR}/src/UavrtDetectorInfo.cc
     ${CMAKE_CURRENT_SOURCE_DIR}/src/UavrtDetectorInfo.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/StateMachine/AutoGridStateMachine.cc
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/StateMachine/AutoGridStateMachine.h
     ${CMAKE_CURRENT_SOURCE_DIR}/src/StateMachine/CustomState.cc
     ${CMAKE_CURRENT_SOURCE_DIR}/src/StateMachine/CustomState.h
     ${CMAKE_CURRENT_SOURCE_DIR}/src/StateMachine/CustomStateMachine.cc
@@ -219,6 +227,8 @@ set(CUSTOM_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/src/StateMachine/StopDetectionState.h
     ${CMAKE_CURRENT_SOURCE_DIR}/src/StateMachine/TakeoffState.cc
     ${CMAKE_CURRENT_SOURCE_DIR}/src/StateMachine/TakeoffState.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/StateMachine/UploadMissionState.cc
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/StateMachine/UploadMissionState.h
     ${CMAKE_CURRENT_SOURCE_DIR}/src/StateMachine/YawSweepState.cc
     ${CMAKE_CURRENT_SOURCE_DIR}/src/StateMachine/YawSweepState.h
 )
@@ -230,6 +240,16 @@ if(QGC_BUILD_TESTING)
     cmake_language(
         DEFER DIRECTORY "${CMAKE_SOURCE_DIR}"
         CALL target_sources QGCUnitTests PRIVATE
+        ${CMAKE_SOURCE_DIR}/${QGC_CUSTOM_DIR}/test/AutoGridAcceptanceTest.cc
+        ${CMAKE_SOURCE_DIR}/${QGC_CUSTOM_DIR}/test/AutoGridAcceptanceTest.h
+        ${CMAKE_SOURCE_DIR}/${QGC_CUSTOM_DIR}/test/AutoGridEditorUITest.cc
+        ${CMAKE_SOURCE_DIR}/${QGC_CUSTOM_DIR}/test/AutoGridEditorUITest.h
+        ${CMAKE_SOURCE_DIR}/${QGC_CUSTOM_DIR}/test/AutoGridPreviewTest.cc
+        ${CMAKE_SOURCE_DIR}/${QGC_CUSTOM_DIR}/test/AutoGridPreviewTest.h
+        ${CMAKE_SOURCE_DIR}/${QGC_CUSTOM_DIR}/test/AutoGridSurveyBuilderTest.cc
+        ${CMAKE_SOURCE_DIR}/${QGC_CUSTOM_DIR}/test/AutoGridSurveyBuilderTest.h
+        ${CMAKE_SOURCE_DIR}/${QGC_CUSTOM_DIR}/test/AutoGridTest.cc
+        ${CMAKE_SOURCE_DIR}/${QGC_CUSTOM_DIR}/test/AutoGridTest.h
         ${CMAKE_SOURCE_DIR}/${QGC_CUSTOM_DIR}/test/CustomStateMachineTest.cc
         ${CMAKE_SOURCE_DIR}/${QGC_CUSTOM_DIR}/test/CustomStateMachineTest.h
         ${CMAKE_SOURCE_DIR}/${QGC_CUSTOM_DIR}/test/OperationProgressTest.cc
@@ -244,7 +264,20 @@ if(QGC_BUILD_TESTING)
         ${CMAKE_SOURCE_DIR}/${QGC_CUSTOM_DIR}/test/TelemetryPairingTest.h
     )
 
+    # Auto Grid reference plans, written from the spec, read by AutoGridAcceptanceTest as :/unittest/autogrid_ref/*.plan
+    file(GLOB CUSTOM_AUTOGRID_REF_FILES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/test/data/autogrid_ref/*.plan")
+    qt_add_resources(${CMAKE_PROJECT_NAME} custom_autogrid_ref
+        PREFIX "/unittest/autogrid_ref"
+        BASE "${CMAKE_CURRENT_SOURCE_DIR}/test/data/autogrid_ref"
+        FILES ${CUSTOM_AUTOGRID_REF_FILES}
+    )
+
     include(QGCTest)
+    add_qgc_test(AutoGridAcceptanceTest LABELS Unit)
+    add_qgc_test(AutoGridEditorUITest LABELS Integration NoSanitizer TIMEOUT 180)
+    add_qgc_test(AutoGridPreviewTest LABELS Unit)
+    add_qgc_test(AutoGridSurveyBuilderTest LABELS Unit TIMEOUT 180)
+    add_qgc_test(AutoGridTest LABELS Unit TIMEOUT 180)
     add_qgc_test(CustomStateMachineTest LABELS Unit)
     add_qgc_test(OperationProgressTest LABELS Unit)
     add_qgc_test(PulseLogFolderTest LABELS Integration Vehicle)
@@ -278,6 +311,7 @@ set(CUSTOM_LIBRARIES
 
 set(CUSTOM_INCLUDE_DIRECTORIES
     ${CMAKE_CURRENT_SOURCE_DIR}/src
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/AutoGrid
     ${CMAKE_CURRENT_SOURCE_DIR}/src/Settings
     ${CMAKE_CURRENT_SOURCE_DIR}/src/StateMachine
     ${TunnelProtocol_SOURCE_DIR}
