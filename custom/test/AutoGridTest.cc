@@ -540,6 +540,11 @@ void AutoGridTest::_gridAndRotationExclusive()
     verifyExpectedLogMessage();
     QVERIFY(!plugin->rotationInProgress());
 
+    // Let the grid reach Mission first. Cancelled during the upload, QGC's mission transfer would outlive the test,
+    // and on a slow runner its unit-test ack timeout fails it in teardown.
+    QTRY_COMPARE_WITH_TIMEOUT(_vehicle->flightMode(), _vehicle->missionFlightMode(), 15000);
+    QVERIFY(!_vehicle->missionManager()->inProgress());
+
     // A pilot mode change ends the grid and frees the vehicle for a rotation
     emit _vehicle->flightModeChanged(QStringLiteral("Position"));
     QTRY_VERIFY_WITH_TIMEOUT(!plugin->gridInProgress(), 5000);
