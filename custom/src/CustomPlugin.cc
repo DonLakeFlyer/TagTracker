@@ -16,6 +16,8 @@
 #include "SayState.h"
 #include "RotationInfo.h"
 #include "TelemetryPairing.h"
+#include "AutoGridStateMachine.h"
+#include "MissionManager.h"
 
 #include "Vehicle.h"
 #include "FirmwarePlugin.h"
@@ -34,11 +36,13 @@
 #include "PulseMapItem.h"
 #include "PulseRoseMapItem.h"
 #include "QGCLoggingCategoryManager.h"
+#include "QGCMath.h"
 
 #include "LinkManager.h"
 #include "UDPLink.h"
 
 #include <QDebug>
+#include <QtGui/QQuaternion>
 #include <QPointF>
 #include <QLineF>
 #include <QQmlEngine>
@@ -89,6 +93,8 @@ CustomPlugin::CustomPlugin(QObject* parent)
     _controllerHeartbeatTimer.setInterval(6000);    // We should get heartbeats every 5 seconds
 
     connect(&_controllerHeartbeatTimer, &QTimer::timeout, this, &CustomPlugin::_controllerHeartbeatFailed);
+    connect(this, &CustomPlugin::controllerStatusChanged, this,
+            [this]() { _gridPreview.setDetectionRunning(_controllerStatus == ControllerStatusDetecting); });
 }
 
 CustomPlugin::~CustomPlugin()
@@ -249,6 +255,8 @@ QUrl CustomOverrideInterceptor::intercept(const QUrl& url, QQmlAbstractUrlInterc
 
 bool CustomPlugin::mavlinkMessage(Vehicle *vehicle, LinkInterface *link, const mavlink_message_t &message)
 {
+    _recordUnroundedYaw(vehicle, message);
+
     if (message.msgid == MAVLINK_MSG_ID_TUNNEL) {
         mavlink_tunnel_t tunnel;
 
@@ -559,6 +567,9 @@ void CustomPlugin::autoDetection()
         qgcApp()->showAppMessage(tr("A rotation is already in progress"));
         return;
     }
+    if (!_validateNoGridInProgress()) {
+        return;
+    }
     if (!_validatePythonCollectionAllowed()) {
         return;
     }
@@ -634,6 +645,9 @@ void CustomPlugin::startRotation(void)
         qgcApp()->showAppMessage(tr("A rotation is already in progress"));
         return;
     }
+    if (!_validateNoGridInProgress()) {
+        return;
+    }
     if (!_validatePythonCollectionAllowed()) {
         return;
     }
@@ -684,6 +698,9 @@ void CustomPlugin::calibrationSweep(void)
     }
     if (_rotationInProgress) {
         qgcApp()->showAppMessage(tr("A rotation is already in progress"));
+        return;
+    }
+    if (!_validateNoGridInProgress()) {
         return;
     }
     if (!_validatePythonCollectionAllowed()) {
@@ -819,6 +836,123 @@ void CustomPlugin::_setRotationInProgress(bool inProgress)
         _rotationInProgress = inProgress;
         emit rotationInProgressChanged(inProgress);
     }
+}
+
+void CustomPlugin::startGridPreview(void)
+{
+    _gridPreview.setDetectionRunning(_controllerStatus == ControllerStatusDetecting);
+
+    Vehicle* vehicle = MultiVehicleManager::instance()->activeVehicle();
+    if (const QString error = AutoGridStateMachine::checkVehicle(vehicle); !error.isEmpty()) {
+        _gridPreview.clear();
+        qgcApp()->showAppMessage(tr("Can't start a grid: %1").arg(error));
+        return;
+    }
+
+    const AutoGridPreview::Limits limits{
+        .widthMin = _customSettings->gridWidth()->rawMin().toDouble(),
+        .widthMax = _customSettings->gridWidth()->rawMax().toDouble(),
+        .depthMin = _customSettings->gridDepth()->rawMin().toDouble(),
+        .depthMax = _customSettings->gridDepth()->rawMax().toDouble(),
+        .spacingMin = _customSettings->gridLaneSpacing()->rawMin().toDouble(),
+        .spacingMax = _customSettings->gridLaneSpacing()->rawMax().toDouble(),
+    };
+    // Latched once, at tap: confirm flies exactly this pose (spec §6 step 3)
+    _gridPreview.start(AutoGridStateMachine::latchParams(vehicle, _customSettings, unroundedHeadingDeg(vehicle)),
+                       limits);
+}
+
+void CustomPlugin::startAutoGrid(void)
+{
+    qCDebug(CustomPluginLog) << "Auto Grid requested";
+
+    // Every refusal ends the preview: the pilot taps Grid again
+    auto refuse = [this](const QString& message) {
+        qgcApp()->showAppMessage(message);
+        _gridPreview.clear();
+    };
+
+    Vehicle* vehicle = MultiVehicleManager::instance()->activeVehicle();
+    if (const QString error = AutoGridStateMachine::checkVehicle(vehicle); !error.isEmpty()) {
+        refuse(error);
+        return;
+    }
+    if (_rotationInProgress) {
+        refuse(tr("A rotation is in progress"));
+        return;
+    }
+    if (_gridInProgress) {
+        refuse(tr("A grid is already in progress"));
+        return;
+    }
+    // Only the slider opened by the editor's Start grid confirms
+    if (!_gridPreview.confirming()) {
+        refuse(tr("No grid preview. Tap Grid again."));
+        return;
+    }
+    if (!_gridPreview.valid()) {
+        refuse(tr("Grid not started: %1").arg(_gridPreview.error()));
+        return;
+    }
+    if (_gridPreview.movedTooFar(vehicle->coordinate())) {
+        refuse(tr("Vehicle moved since the preview. Tap Grid again."));
+        return;
+    }
+
+    // The previewed plan, never rebuilt after this (spec §9)
+    const AutoGridSurvey::Params params = _gridPreview.params();
+    const QList<MissionItem*> planItems = _gridPreview.planItems();
+    if (planItems.isEmpty()) {
+        refuse(tr("Grid not started: the plan is not ready. Tap Grid again."));
+        return;
+    }
+    // The log stays metric, whatever the app's display units
+    const AutoGridSurveyBuilder* const builder = _gridPreview.builder();
+    const QString logLine =
+        AutoGridStateMachine::logLine(params, _gridPreview.laneCount(), planItems.count(), builder->summary()) +
+        QStringLiteral(" laneShift %1 extraWidth %2").arg(builder->laneShiftM(), 0, 'f', 3).arg(builder->extraWidthM());
+    qCDebug(CustomPluginLog).noquote() << logLine;
+
+    auto stateMachine = new AutoGridStateMachine(params, planItems, this);
+    _setGridInProgress(true);
+    _gridPreview.setConfirmed();
+    connect(stateMachine, &QStateMachine::finished, this, [this]() {
+        _setGridInProgress(false);
+        _gridPreview.clear();
+    });
+    connect(stateMachine, &QStateMachine::stopped, this, [this]() {
+        _setGridInProgress(false);
+        _gridPreview.clear();
+    });
+    // The Fly View redraws the vehicle's mission on send complete, so the preview hands over to it then
+    if (MissionManager* missionManager = vehicle->missionManager()) {
+        connect(
+            missionManager, &MissionManager::sendComplete, stateMachine,
+            [this, stateMachine]() {
+                if (stateMachine->inProgress() && !stateMachine->stopping()) {
+                    _gridPreview.clear();
+                }
+            },
+            Qt::SingleShotConnection);
+    }
+    stateMachine->start();
+}
+
+void CustomPlugin::_setGridInProgress(bool inProgress)
+{
+    if (_gridInProgress != inProgress) {
+        _gridInProgress = inProgress;
+        emit gridInProgressChanged(inProgress);
+    }
+}
+
+bool CustomPlugin::_validateNoGridInProgress()
+{
+    if (_gridInProgress) {
+        qgcApp()->showAppMessage(tr("A grid is in progress"));
+        return false;
+    }
+    return true;
 }
 
 void CustomPlugin::startDetection(void)
@@ -1349,13 +1483,64 @@ void CustomPlugin::_setActiveRotation(bool active)
     }
 }
 
+double CustomPlugin::unroundedYawDeg(const mavlink_message_t& message)
+{
+    // VehicleFactGroup::_handleAttitude and _handleAttitudeQuaternion, up to its trunc()
+    float yawRadians = 0.0f;
+    if (message.msgid == MAVLINK_MSG_ID_ATTITUDE) {
+        mavlink_attitude_t attitude{};
+        mavlink_msg_attitude_decode(&message, &attitude);
+        yawRadians = attitude.yaw;
+    } else if (message.msgid == MAVLINK_MSG_ID_ATTITUDE_QUATERNION) {
+        mavlink_attitude_quaternion_t attitudeQuaternion{};
+        mavlink_msg_attitude_quaternion_decode(&message, &attitudeQuaternion);
+        QQuaternion quat(attitudeQuaternion.q1, attitudeQuaternion.q2, attitudeQuaternion.q3, attitudeQuaternion.q4);
+        const QQuaternion reprOffset(attitudeQuaternion.repr_offset_q[0], attitudeQuaternion.repr_offset_q[1],
+                                     attitudeQuaternion.repr_offset_q[2], attitudeQuaternion.repr_offset_q[3]);
+        if (reprOffset.length() >= 0.5f) {
+            quat *= reprOffset;
+        }
+        float roll = 0.0f;
+        float pitch = 0.0f;
+        float q[] = {quat.scalar(), quat.x(), quat.y(), quat.z()};
+        mavlink_quaternion_to_euler(q, &roll, &pitch, &yawRadians);
+    } else {
+        return qQNaN();
+    }
+    return normalizeHeading(qRadiansToDegrees(static_cast<double>(QGC::limitAngleToPMPIf(yawRadians))));
+}
+
+double CustomPlugin::unroundedHeadingDeg(const Vehicle* vehicle) const
+{
+    return vehicle ? _unroundedYaw.value(vehicle->id()).deg : qQNaN();
+}
+
+void CustomPlugin::_recordUnroundedYaw(Vehicle* vehicle, const mavlink_message_t& message)
+{
+    // Only the flight controller's attitude, as VehicleFactGroup takes it
+    if (!vehicle || (message.sysid != vehicle->id()) || (message.compid != vehicle->compId())) {
+        return;
+    }
+    const bool quaternion = (message.msgid == MAVLINK_MSG_ID_ATTITUDE_QUATERNION);
+    if (!quaternion && (message.msgid != MAVLINK_MSG_ID_ATTITUDE)) {
+        return;
+    }
+    UnroundedYaw& yaw = _unroundedYaw[vehicle->id()];
+    if (yaw.fromQuaternion && !quaternion) {
+        return;
+    }
+    yaw.deg = unroundedYawDeg(message);
+    yaw.fromQuaternion = yaw.fromQuaternion || quaternion;
+}
+
 double CustomPlugin::normalizeHeading(double heading)
 {
     heading = fmod(heading, 360.0);
     if (heading < 0.0) {
         heading += 360.0;
     }
-    return heading;
+    // A tiny negative heading rounds up to exactly 360 above
+    return (heading >= 360.0) ? 0.0 : heading;
 }
 
 const char* CustomPlugin::controllerStatusString(int status)

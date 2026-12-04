@@ -208,6 +208,94 @@
     "min":              0,
     "max":              50,
     "default":          5.0
+},
+{
+    "name":             "gridLaneDirection",
+    "shortDesc":        "Lane Direction",
+    "longDesc":         "Auto Grid lanes along the vehicle's heading when Grid is tapped (point it along the contours), or across it.",
+    "label":            "Lane Direction",
+    "type":             "uint32",
+    "enumStrings":      "Along heading,Across heading",
+    "enumValues":       "0,1",
+    "default":          0
+},
+{
+    "name":             "gridWidth",
+    "shortDesc":        "Cell Width",
+    "longDesc":         "Total width of the Auto Grid search cell, centred on the vehicle when Grid is tapped.",
+    "label":            "Cell Width",
+    "type":             "double",
+    "units":            "m",
+    "decimalPlaces":    0,
+    "min":              10,
+    "max":              500,
+    "default":          100
+},
+{
+    "name":             "gridDepth",
+    "shortDesc":        "Cell Depth",
+    "longDesc":         "Depth of the Auto Grid search cell, forward of the vehicle along its heading when Grid is tapped.",
+    "label":            "Cell Depth",
+    "type":             "double",
+    "units":            "m",
+    "decimalPlaces":    0,
+    "min":              10,
+    "max":              500,
+    "default":          100
+},
+{
+    "name":             "gridLaneSpacing",
+    "shortDesc":        "Lane Spacing",
+    "longDesc":         "Distance between Auto Grid lanes (the Survey transect spacing).",
+    "label":            "Lane Spacing",
+    "type":             "double",
+    "units":            "m",
+    "decimalPlaces":    1,
+    "min":              2,
+    "max":              100,
+    "default":          20
+},
+{
+    "name":             "gridCruiseSpeed",
+    "shortDesc":        "Lane Speed",
+    "longDesc":         "Auto Grid mission flight speed (the mission start flight speed).",
+    "label":            "Lane Speed",
+    "type":             "double",
+    "units":            "m/s",
+    "decimalPlaces":    1,
+    "min":              1,
+    "max":              12,
+    "default":          6
+},
+{
+    "name":             "gridStartSide",
+    "shortDesc":        "Start Side",
+    "longDesc":         "Side of the cell where the Auto Grid enters its first lane.",
+    "label":            "Start Side",
+    "type":             "uint32",
+    "enumStrings":      "Left,Right",
+    "enumValues":       "0,1",
+    "default":          0
+},
+{
+    "name":             "gridTurnaroundDistance",
+    "shortDesc":        "Turnaround Distance",
+    "longDesc":         "Distance the Auto Grid survey extends each lane beyond the cell edge for the turn.",
+    "label":            "Turnaround Distance",
+    "type":             "double",
+    "units":            "m",
+    "decimalPlaces":    0,
+    "min":              0,
+    "max":              50,
+    "default":          15
+},
+{
+    "name":             "gridAlternateTransects",
+    "shortDesc":        "Fly Alternate Transects",
+    "longDesc":         "Fly every other Auto Grid lane on the way out and the lanes in between on the way back.",
+    "label":            "Fly Alternate Transects",
+    "type":             "bool",
+    "default":          true
 }
 ]
 }
