@@ -64,6 +64,7 @@ qt_add_resources(${CMAKE_PROJECT_NAME} custom_qml_overrides
 set(CUSTOM_URL_LOADED_QML
     "${CMAKE_CURRENT_SOURCE_DIR}/src/ControllerIndicator.qml"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/CustomPulseRoseMapItem.qml"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/TagGrid/TagGridEditor.qml"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/PulseMapItem.qml"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/TagTrackerSettings.qml"
 )
@@ -164,6 +165,12 @@ set(CUSTOM_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/src/CustomPlugin.h
     ${CMAKE_CURRENT_SOURCE_DIR}/src/Settings/CustomSettings.cc
     ${CMAKE_CURRENT_SOURCE_DIR}/src/Settings/CustomSettings.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/TagGrid/AutoGridSurveyBuilder.cc
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/TagGrid/AutoGridSurveyBuilder.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/TagGrid/TagGridItem.cc
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/TagGrid/TagGridItem.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/TagGrid/TagGridPlanCreator.cc
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/TagGrid/TagGridPlanCreator.h
     ${CMAKE_CURRENT_SOURCE_DIR}/src/DetectorInfo.cc
     ${CMAKE_CURRENT_SOURCE_DIR}/src/DetectorInfo.h
     ${CMAKE_CURRENT_SOURCE_DIR}/src/DetectorList.cc
@@ -230,8 +237,17 @@ if(QGC_BUILD_TESTING)
     cmake_language(
         DEFER DIRECTORY "${CMAKE_SOURCE_DIR}"
         CALL target_sources QGCUnitTests PRIVATE
+        ${CMAKE_SOURCE_DIR}/${QGC_CUSTOM_DIR}/test/AutoGridAcceptanceTest.cc
+        ${CMAKE_SOURCE_DIR}/${QGC_CUSTOM_DIR}/test/AutoGridAcceptanceTest.h
+        ${CMAKE_SOURCE_DIR}/${QGC_CUSTOM_DIR}/test/AutoGridSurveyBuilderTest.cc
+        ${CMAKE_SOURCE_DIR}/${QGC_CUSTOM_DIR}/test/AutoGridSurveyBuilderTest.h
+        ${CMAKE_SOURCE_DIR}/${QGC_CUSTOM_DIR}/test/AutoGridTestBuilder.h
         ${CMAKE_SOURCE_DIR}/${QGC_CUSTOM_DIR}/test/CustomStateMachineTest.cc
         ${CMAKE_SOURCE_DIR}/${QGC_CUSTOM_DIR}/test/CustomStateMachineTest.h
+        ${CMAKE_SOURCE_DIR}/${QGC_CUSTOM_DIR}/test/TagGridTest.cc
+        ${CMAKE_SOURCE_DIR}/${QGC_CUSTOM_DIR}/test/TagGridTest.h
+        ${CMAKE_SOURCE_DIR}/${QGC_CUSTOM_DIR}/test/TagGridUITest.cc
+        ${CMAKE_SOURCE_DIR}/${QGC_CUSTOM_DIR}/test/TagGridUITest.h
         ${CMAKE_SOURCE_DIR}/${QGC_CUSTOM_DIR}/test/OperationProgressTest.cc
         ${CMAKE_SOURCE_DIR}/${QGC_CUSTOM_DIR}/test/OperationProgressTest.h
         ${CMAKE_SOURCE_DIR}/${QGC_CUSTOM_DIR}/test/PulseLogFolderTest.cc
@@ -244,8 +260,21 @@ if(QGC_BUILD_TESTING)
         ${CMAKE_SOURCE_DIR}/${QGC_CUSTOM_DIR}/test/TelemetryPairingTest.h
     )
 
+    # Tag grid reference plans, written from the grid's rules by make_autogrid_refs.py, read by
+    # AutoGridAcceptanceTest as :/unittest/autogrid_ref/*.plan
+    file(GLOB CUSTOM_AUTOGRID_REF_FILES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/test/data/autogrid_ref/*.plan")
+    qt_add_resources(${CMAKE_PROJECT_NAME} custom_autogrid_ref
+        PREFIX "/unittest/autogrid_ref"
+        BASE "${CMAKE_CURRENT_SOURCE_DIR}/test/data/autogrid_ref"
+        FILES ${CUSTOM_AUTOGRID_REF_FILES}
+    )
+
     include(QGCTest)
+    add_qgc_test(AutoGridAcceptanceTest LABELS Unit)
+    add_qgc_test(AutoGridSurveyBuilderTest LABELS Unit TIMEOUT 180)
     add_qgc_test(CustomStateMachineTest LABELS Unit)
+    add_qgc_test(TagGridTest LABELS Unit)
+    add_qgc_test(TagGridUITest LABELS Integration NoSanitizer TIMEOUT 180)
     add_qgc_test(OperationProgressTest LABELS Unit)
     add_qgc_test(PulseLogFolderTest LABELS Integration Vehicle)
     add_qgc_test(TagTrackerPulseDisplayTest LABELS Unit)
@@ -278,6 +307,7 @@ set(CUSTOM_LIBRARIES
 
 set(CUSTOM_INCLUDE_DIRECTORIES
     ${CMAKE_CURRENT_SOURCE_DIR}/src
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/TagGrid
     ${CMAKE_CURRENT_SOURCE_DIR}/src/Settings
     ${CMAKE_CURRENT_SOURCE_DIR}/src/StateMachine
     ${TunnelProtocol_SOURCE_DIR}

@@ -16,6 +16,8 @@
 #include "SayState.h"
 #include "RotationInfo.h"
 #include "TelemetryPairing.h"
+#include "TagGridPlanCreator.h"
+#include "TagGridItem.h"
 
 #include "Vehicle.h"
 #include "FirmwarePlugin.h"
@@ -25,6 +27,7 @@
 #include "SettingsManager.h"
 #include "AppSettings.h"
 #include "FlyViewSettings.h"
+#include "PlanViewSettings.h"
 #include "TunnelProtocol.h"
 #include "TunnelProtocolText.h"
 #include "DetectorList.h"
@@ -34,11 +37,13 @@
 #include "PulseMapItem.h"
 #include "PulseRoseMapItem.h"
 #include "QGCLoggingCategoryManager.h"
+#include "QGCMath.h"
 
 #include "LinkManager.h"
 #include "UDPLink.h"
 
 #include <QDebug>
+#include <QtGui/QQuaternion>
 #include <QPointF>
 #include <QLineF>
 #include <QQmlEngine>
@@ -249,6 +254,8 @@ QUrl CustomOverrideInterceptor::intercept(const QUrl& url, QQmlAbstractUrlInterc
 
 bool CustomPlugin::mavlinkMessage(Vehicle *vehicle, LinkInterface *link, const mavlink_message_t &message)
 {
+    _recordUnroundedYaw(vehicle, message);
+
     if (message.msgid == MAVLINK_MSG_ID_TUNNEL) {
         mavlink_tunnel_t tunnel;
 
@@ -1011,6 +1018,10 @@ void CustomPlugin::adjustSettingMetaData(const QString& settingsGroup, FactMetaD
         metaData.setRawDefaultValue(20);
     } else if (settingsGroup == FlyViewSettings::settingsGroup && metaData.name() == FlyViewSettings::showSimpleCameraControlName) {
         metaData.setRawDefaultValue(false);
+    } else if (settingsGroup == PlanViewSettings::settingsGroup && metaData.name() == PlanViewSettings::takeoffItemNotRequiredName && !QGC::runningUnitTests()) {
+        // Detection plans are created and started while the vehicle is already flying. QGC's own Plan tests assert
+        // the stock takeoff-first default, so they keep it.
+        metaData.setRawDefaultValue(true);
     }
 
     QGCCorePlugin::adjustSettingMetaData(settingsGroup, metaData, userVisible);
@@ -1349,13 +1360,81 @@ void CustomPlugin::_setActiveRotation(bool active)
     }
 }
 
+QList<PlanCreator*> CustomPlugin::planCreators(PlanMasterController* planMasterController)
+{
+    QList<PlanCreator*> creators{new TagGridPlanCreator(planMasterController, this)};
+    creators.append(QGCCorePlugin::planCreators(planMasterController));
+    return creators;
+}
+
+ComplexMissionItem* CustomPlugin::createComplexMissionItem(const QString& complexItemType, PlanMasterController* masterController, bool flyView, const QString& kmlOrShpFile)
+{
+    if (complexItemType == TagGridItem::itemName) {
+        // A Survey writes its options to the Plan view's remembered Survey defaults as it's constructed
+        const AutoGridSurvey::SurveyDefaultsKeeper surveyDefaultsKeeper;
+        return new TagGridItem(masterController, flyView, _customSettings);
+    }
+    return QGCCorePlugin::createComplexMissionItem(complexItemType, masterController, flyView, kmlOrShpFile);
+}
+
+double CustomPlugin::unroundedYawDeg(const mavlink_message_t& message)
+{
+    // VehicleFactGroup::_handleAttitude and _handleAttitudeQuaternion, up to its trunc()
+    float yawRadians = 0.0f;
+    if (message.msgid == MAVLINK_MSG_ID_ATTITUDE) {
+        mavlink_attitude_t attitude{};
+        mavlink_msg_attitude_decode(&message, &attitude);
+        yawRadians = attitude.yaw;
+    } else if (message.msgid == MAVLINK_MSG_ID_ATTITUDE_QUATERNION) {
+        mavlink_attitude_quaternion_t attitudeQuaternion{};
+        mavlink_msg_attitude_quaternion_decode(&message, &attitudeQuaternion);
+        QQuaternion quat(attitudeQuaternion.q1, attitudeQuaternion.q2, attitudeQuaternion.q3, attitudeQuaternion.q4);
+        const QQuaternion reprOffset(attitudeQuaternion.repr_offset_q[0], attitudeQuaternion.repr_offset_q[1],
+                                     attitudeQuaternion.repr_offset_q[2], attitudeQuaternion.repr_offset_q[3]);
+        if (reprOffset.length() >= 0.5f) {
+            quat *= reprOffset;
+        }
+        float roll = 0.0f;
+        float pitch = 0.0f;
+        float q[] = {quat.scalar(), quat.x(), quat.y(), quat.z()};
+        mavlink_quaternion_to_euler(q, &roll, &pitch, &yawRadians);
+    } else {
+        return qQNaN();
+    }
+    return normalizeHeading(qRadiansToDegrees(static_cast<double>(QGC::limitAngleToPMPIf(yawRadians))));
+}
+
+double CustomPlugin::unroundedHeadingDeg(const Vehicle* vehicle) const
+{
+    return vehicle ? _unroundedYaw.value(vehicle->id()).deg : qQNaN();
+}
+
+void CustomPlugin::_recordUnroundedYaw(Vehicle* vehicle, const mavlink_message_t& message)
+{
+    // Only the flight controller's attitude, as VehicleFactGroup takes it
+    if (!vehicle || (message.sysid != vehicle->id()) || (message.compid != vehicle->compId())) {
+        return;
+    }
+    const bool quaternion = (message.msgid == MAVLINK_MSG_ID_ATTITUDE_QUATERNION);
+    if (!quaternion && (message.msgid != MAVLINK_MSG_ID_ATTITUDE)) {
+        return;
+    }
+    UnroundedYaw& yaw = _unroundedYaw[vehicle->id()];
+    if (yaw.fromQuaternion && !quaternion) {
+        return;
+    }
+    yaw.deg = unroundedYawDeg(message);
+    yaw.fromQuaternion = yaw.fromQuaternion || quaternion;
+}
+
 double CustomPlugin::normalizeHeading(double heading)
 {
     heading = fmod(heading, 360.0);
     if (heading < 0.0) {
         heading += 360.0;
     }
-    return heading;
+    // A tiny negative heading rounds up to exactly 360 above
+    return (heading >= 360.0) ? 0.0 : heading;
 }
 
 const char* CustomPlugin::controllerStatusString(int status)

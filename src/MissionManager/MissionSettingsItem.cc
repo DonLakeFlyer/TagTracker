@@ -50,8 +50,9 @@ MissionSettingsItem::MissionSettingsItem(PlanMasterController* masterController,
 
     connect(&_plannedHomePositionAltitudeFact,  &Fact::rawValueChanged,                 this, &MissionSettingsItem::_updateAltitudeInCoordinate);
 
-    connect(_managerVehicle, &Vehicle::homePositionChanged, this, &MissionSettingsItem::_updateFlyViewHomePosition);
-    _updateFlyViewHomePosition(_managerVehicle->homePosition());
+    connect(_managerVehicle, &Vehicle::homePositionChanged, this, &MissionSettingsItem::_updateHomePositionFromVehicle);
+    connect(_managerVehicle, &Vehicle::underwayChanged,     this, &MissionSettingsItem::_updateHomePositionFromVehicle);
+    _updateHomePositionFromVehicle();
 }
 
 int MissionSettingsItem::lastSequenceNumber(void) const
@@ -231,6 +232,9 @@ double MissionSettingsItem::specifiedFlightSpeed(void)
 
 void MissionSettingsItem::_setHomeAltFromTerrain(double terrainAltitude)
 {
+    if (_homePositionFromVehicle) {
+        return;
+    }
     if (!qIsNaN(terrainAltitude)) {
         qCDebug(MissionSettingsItemLog) << "MissionSettingsItem::_setHomeAltFromTerrain" << terrainAltitude;
         _plannedHomePositionAltitudeFact.setRawValue(terrainAltitude);
@@ -242,9 +246,25 @@ QString MissionSettingsItem::abbreviation(void) const
     return _flyView ? tr("H") : tr("Home");
 }
 
-void MissionSettingsItem::_updateFlyViewHomePosition(const QGeoCoordinate& homePosition)
+void MissionSettingsItem::_updateHomePositionFromVehicle(void)
 {
+    const QGeoCoordinate homePosition = _managerVehicle->homePosition();
+
     if (_flyView) {
         setCoordinate(homePosition);
+        return;
+    }
+
+    // A plan made while the vehicle is underway starts from where the vehicle really took off
+    const bool homePositionFromVehicle = _managerVehicle->underway() && homePosition.isValid();
+    if (homePositionFromVehicle) {
+        setCoordinate(homePosition);
+        if (!qIsNaN(homePosition.altitude())) {
+            _plannedHomePositionAltitudeFact.setRawValue(homePosition.altitude());
+        }
+    }
+    if (_homePositionFromVehicle != homePositionFromVehicle) {
+        _homePositionFromVehicle = homePositionFromVehicle;
+        emit homePositionFromVehicleChanged(homePositionFromVehicle);
     }
 }

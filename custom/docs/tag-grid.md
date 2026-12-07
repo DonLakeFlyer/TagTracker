@@ -1,0 +1,56 @@
+### Tag Grid
+
+Tag Tracker adds a **Tag Grid** template to the **Plan** view for searching with an omni antenna. Use it
+once you know roughly where the tag is, to locate it more exactly with a small grid of closely spaced lanes.
+
+It creates an ordinary mission, so you check it on the map, upload it and start it like any other plan. It has no
+takeoff item: it is created and started while the drone is already flying, and the plan's home position is taken
+from the drone.
+
+The plan is meant to be created, uploaded and flown in one go. A saved plan reloads as a plain Survey: it flies the
+same path, but opens with the standard Survey editor.
+
+### Creating the Plan
+
+1. Fly to where you think the tag is and point the drone towards it.
+1. Open the **Plan** view and select **Tag Grid**. The drone must be flying.
+1. The grid is created ahead of the drone, from its position, heading and altitude at that moment. Check it on the
+   map and adjust the values in the editor if needed. Each change redraws the grid:
+    - **Lanes** - along the drone's heading (the default) or across it. Along the heading lets you point the drone
+      along the contours of a slope, so the lanes don't climb and descend.
+    - **Width**, **Depth** and **Lane spacing** - the size of the grid. The width or depth is adjusted to a whole
+      number of lanes.
+    - **Speed** and **Start side**.
+    - **Terrain following** and **Height above ground** - fly at a height above the terrain instead of at the
+      drone's current altitude. Needs terrain data for the area.
+1. Upload the plan, return to the **Fly** view and start the mission.
+
+The drone flies the lanes, returns to the point the grid was created from and holds there.
+
+If the editor shows a message in place of the lane count, the grid can't be flown with the current values and the
+plan can't be uploaded. Change the values until the message goes away.
+
+Change the grid by its values in the editor. Dragging the polygon on the map moves the lanes, but not the waypoints
+that lead the drone into and out of the grid or the waypoint it returns to.
+
+The values each new grid starts with are in the **Tag Grid** settings.
+
+### Vehicle Setup
+
+These PX4 parameters give gentle turns and keep the drone on its lanes. Tag Tracker does not set them.
+
+| Parameter | Value | Why |
+| --- | --- | --- |
+| `MPC_ACC_HOR` | 1.5 (default 3) | Gentler turns at the end of each lane |
+| `NAV_ACC_RAD` | 5 (default 10) | At 10 the drone cuts the turnaround corners and enters each lane 3 to 4 m off its row |
+
+### Testing in PX4 SITL
+
+PX4's default Gazebo world puts the Zurich start position at sea level, while the real terrain there is at about
+488 m. Tag Grid takes the plan's home altitude from the drone, so in that world the plan is drawn far below the
+terrain and a terrain following grid would send the simulated drone climbing about 488 m. Start SITL with the home
+position set, all three values together:
+
+```bash
+PX4_HOME_LAT=47.397971 PX4_HOME_LON=8.546164 PX4_HOME_ALT=488 make px4_sitl gz_x500
+```

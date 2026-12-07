@@ -307,6 +307,9 @@ Item {
         planMasterController: _planMasterController
         statusHint: {
             if (_editingLayer === _layerPlan) {
+                if (_missionController.homePositionFromVehicle) {
+                    return qsTr("Home is the vehicle's home position")
+                }
                 return _missionController.homePositionSet ? qsTr("Click in map to move Home") : qsTr("Click in map to set Home")
             }
             if (_editingLayer === _layerRally) {

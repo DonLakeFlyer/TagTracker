@@ -1,0 +1,183 @@
+{
+    "fileType": "Plan",
+    "version": 1,
+    "groundStation": "QGroundControl",
+    "comment": "Auto Grid acceptance reference, written from the spec by make_autogrid_refs.py. Expected grid in autoGridExpected; polygonShiftM is how far the polygon is moved across the lanes to put Survey's lanes on their rows (Change 5); across the heading the first waypoint is the lead-in, leadInAheadM ahead of Survey's first waypoint, and the one after the survey the lead-out, leadOutBackM back from Survey's last waypoint (Changes 6 and 7). Along the heading (Change 9) neither is there.",
+    "autoGridExpected": {
+        "laneDirection": "Across",
+        "headingDeg": 0.0,
+        "startSide": "Left",
+        "widthM": 100.0,
+        "depthM": 100.0,
+        "spacingM": 20.0,
+        "speedMS": 6.0,
+        "turnaroundM": 15.0,
+        "alternateTransects": true,
+        "altitudeM": 30.0,
+        "originLat": 47.3977,
+        "originLon": 8.5456,
+        "polygonShiftM": -7.154726,
+        "polygonExtraWidthM": 0.0,
+        "laneCount": 6,
+        "leadInAheadM": 10.0,
+        "leadOutBackM": 10.0
+    },
+    "mission": {
+        "version": 2,
+        "firmwareType": 12,
+        "vehicleType": 2,
+        "cruiseSpeed": 15,
+        "hoverSpeed": 5,
+        "globalPlanAltitudeMode": 1,
+        "plannedHomePosition": [
+            47.3977,
+            8.5456,
+            0
+        ],
+        "items": [
+            {
+                "type": "SimpleItem",
+                "autoContinue": true,
+                "command": 530,
+                "doJumpId": 1,
+                "frame": 2,
+                "params": [
+                    0,
+                    2,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null
+                ]
+            },
+            {
+                "type": "SimpleItem",
+                "autoContinue": true,
+                "command": 178,
+                "doJumpId": 2,
+                "frame": 2,
+                "params": [
+                    1,
+                    6.0,
+                    -1,
+                    0,
+                    0,
+                    0,
+                    0
+                ]
+            },
+            {
+                "type": "SimpleItem",
+                "autoContinue": true,
+                "command": 16,
+                "doJumpId": 3,
+                "frame": 3,
+                "AltitudeMode": 1,
+                "Altitude": 30.0,
+                "AMSLAltAboveTerrain": null,
+                "params": [
+                    0,
+                    0,
+                    0,
+                    null,
+                    47.39778994213624,
+                    8.544738370986165,
+                    30.0
+                ]
+            },
+            {
+                "type": "ComplexItem",
+                "complexItemType": "survey",
+                "version": 5,
+                "angle": 89.99951247230223,
+                "entryLocation": 1,
+                "flyAlternateTransects": true,
+                "splitConcavePolygons": false,
+                "polygon": [
+                    [
+                        47.39754569926877,
+                        8.544937660822413
+                    ],
+                    [
+                        47.39754569926877,
+                        8.546262339177588
+                    ],
+                    [
+                        47.39862504364579,
+                        8.54626235270384
+                    ],
+                    [
+                        47.39862504364578,
+                        8.544937647296162
+                    ]
+                ],
+                "TransectStyleComplexItem": {
+                    "version": 2,
+                    "TurnAroundDistance": 15.0,
+                    "CameraTriggerInTurnAround": true,
+                    "HoverAndCapture": false,
+                    "Refly90Degrees": false,
+                    "CameraShots": 0,
+                    "CameraCalc": {
+                        "version": 2,
+                        "CameraName": "Manual (no camera specs)",
+                        "DistanceMode": 1,
+                        "DistanceToSurface": 30.0,
+                        "AdjustedFootprintSide": 20.0,
+                        "AdjustedFootprintFrontal": 0
+                    },
+                    "VisualTransectPoints": [],
+                    "Items": []
+                }
+            },
+            {
+                "type": "SimpleItem",
+                "autoContinue": true,
+                "command": 16,
+                "doJumpId": 4,
+                "frame": 3,
+                "AltitudeMode": 1,
+                "Altitude": 30.0,
+                "AMSLAltAboveTerrain": null,
+                "params": [
+                    0,
+                    0,
+                    0,
+                    null,
+                    47.39778994213622,
+                    8.54473837098407,
+                    30.0
+                ]
+            },
+            {
+                "type": "SimpleItem",
+                "autoContinue": true,
+                "command": 16,
+                "doJumpId": 5,
+                "frame": 3,
+                "AltitudeMode": 1,
+                "Altitude": 30.0,
+                "AMSLAltAboveTerrain": null,
+                "params": [
+                    0,
+                    0,
+                    0,
+                    null,
+                    47.3977,
+                    8.5456,
+                    30.0
+                ]
+            }
+        ]
+    },
+    "geoFence": {
+        "version": 2,
+        "polygons": [],
+        "circles": []
+    },
+    "rallyPoints": {
+        "version": 2,
+        "points": []
+    }
+}
