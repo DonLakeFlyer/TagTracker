@@ -63,6 +63,7 @@ private slots:
     void _testInsertNonSurveyComplexItemMixedModeNoCrash();
     void _testInsertComplexItemFromKML();
     void _testInsertValidityHomePositionGating();
+    void _testHomePositionFromUnderwayVehicleIsNotMovable();
     void _testLandToolInsertsSingleRtl_data();
     void _testLandToolInsertsSingleRtl();
     void _testVTOLTakeoffModes_data();

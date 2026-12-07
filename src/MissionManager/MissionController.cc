@@ -1573,6 +1573,7 @@ void MissionController::_initAllVisualItems(void)
     connect(_settingsItem, &MissionSettingsItem::coordinateChanged,     this, &MissionController::_recalcMissionFlightStatus);
     connect(_settingsItem, &MissionSettingsItem::coordinateChanged,     this, &MissionController::plannedHomePositionChanged);
     connect(_settingsItem, &MissionSettingsItem::coordinateChanged,     this, &MissionController::homePositionSetChanged);
+    connect(_settingsItem, &MissionSettingsItem::homePositionFromVehicleChanged, this, &MissionController::homePositionFromVehicleChanged);
 
     for (int i=0; i<_visualItems->count(); i++) {
         VisualMissionItem* item = qobject_cast<VisualMissionItem*>(_visualItems->get(i));
@@ -1593,6 +1594,7 @@ void MissionController::_initAllVisualItems(void)
     emit containsItemsChanged();
     emit plannedHomePositionChanged(plannedHomePosition());
     emit homePositionSetChanged();
+    emit homePositionFromVehicleChanged();
 
     if (!_flyView) {
         setCurrentPlanViewSeqNum(0, true);
@@ -1606,6 +1608,7 @@ void MissionController::_deinitAllVisualItems(void)
     disconnect(_settingsItem, &MissionSettingsItem::coordinateChanged, this, &MissionController::_recalcMissionFlightStatus);
     disconnect(_settingsItem, &MissionSettingsItem::coordinateChanged, this, &MissionController::plannedHomePositionChanged);
     disconnect(_settingsItem, &MissionSettingsItem::coordinateChanged, this, &MissionController::homePositionSetChanged);
+    disconnect(_settingsItem, &MissionSettingsItem::homePositionFromVehicleChanged, this, &MissionController::homePositionFromVehicleChanged);
 
     for (int i=0; i<_visualItems->count(); i++) {
         _deinitVisualItem(qobject_cast<VisualMissionItem*>(_visualItems->get(i)));
@@ -1928,9 +1931,14 @@ bool MissionController::homePositionSet(void) const
     return _settingsItem && _settingsItem->coordinate().isValid();
 }
 
+bool MissionController::homePositionFromVehicle(void) const
+{
+    return _settingsItem && _settingsItem->homePositionFromVehicle();
+}
+
 void MissionController::setHomePosition(QGeoCoordinate coordinate)
 {
-    if (_settingsItem) {
+    if (_settingsItem && !_settingsItem->homePositionFromVehicle()) {
         _settingsItem->setCoordinate(coordinate);
     }
 }

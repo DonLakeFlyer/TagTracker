@@ -311,6 +311,35 @@ void MissionControllerTest::_setupVisualItemSignals(VisualMissionItem* visualIte
     QVERIFY(visualItemSpy.init(visualItem));
 }
 
+void MissionControllerTest::_testHomePositionFromUnderwayVehicleIsNotMovable()
+{
+    _initForFirmwareType(MAV_AUTOPILOT_PX4);
+
+    Vehicle* const vehicle = _masterController->managerVehicle();
+    QGeoCoordinate vehicleHome(47.3977, 8.5456, 488.0);
+    vehicle->_setHomePosition(vehicleHome);
+
+    QSignalSpy fromVehicleSpy(_missionController, &MissionController::homePositionFromVehicleChanged);
+    QVERIFY(!_missionController->homePositionFromVehicle());
+    // The airborne transition creates QGCPressure, which warns on hosts without a pressure backend
+    ignoreLogMessage("Utilities.QGCSensors", QtWarningMsg,
+                     QRegularExpression(QStringLiteral("Failed to connect to pressure backend")));
+    ignoreLogMessage("Utilities.QGCSensors", QtWarningMsg,
+                     QRegularExpression(QStringLiteral("Error Initializing Pressure Sensor")));
+    vehicle->_setUnderway(true);
+    QVERIFY(_missionController->homePositionFromVehicle());
+    QCOMPARE(fromVehicleSpy.count(), 1);
+    QVERIFY(_missionController->homePositionSet());
+
+    _missionController->setHomePosition(Coord::zurich());
+    QCOMPARE(_missionController->plannedHomePosition(), vehicleHome);
+
+    vehicle->_setUnderway(false);
+    QVERIFY(!_missionController->homePositionFromVehicle());
+    _missionController->setHomePosition(Coord::zurich());
+    QCOMPARE(_missionController->plannedHomePosition().latitude(), Coord::zurich().latitude());
+}
+
 void MissionControllerTest::_testInsertValidityHomePositionGating()
 {
     _initForFirmwareType(MAV_AUTOPILOT_PX4);
