@@ -1,0 +1,18 @@
+#pragma once
+
+#include "UnitTest.h"
+
+class TagGridTest : public UnitTest
+{
+    Q_OBJECT
+
+private slots:
+    void _normalizeHeading_data();
+    void _normalizeHeading();
+    void _unroundedYaw();
+    void _snapLaneSpan_data();
+    void _snapLaneSpan();
+    void _gridFollowsEdits();
+    void _invalidGridCantBeUploaded();
+    void _surveyDefaultsKept();
+};
