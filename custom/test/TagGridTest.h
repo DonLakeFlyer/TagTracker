@@ -21,4 +21,10 @@ private slots:
     void _terrainUnavailable();
     void _terrainTimeout();
     void _heightWarning();
+    void _lowestClearanceMaths();
+    void _clearance_data();
+    void _clearance();
+    void _clearanceIncludesLegsOutAndBack();
+    void _clearanceWithQgcTerrain();
+    void _terrainUnavailableWarning();
 };

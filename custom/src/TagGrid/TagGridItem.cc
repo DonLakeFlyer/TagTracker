@@ -1,12 +1,41 @@
 #include "TagGridItem.h"
 
+#include <algorithm>
 #include <cmath>
+#include <limits>
 
+#include <QtCore/QPointF>
 #include <QtCore/QtNumeric>
 
 #include "CustomSettings.h"
 #include "FactMetaData.h"
+#include "MissionController.h"
+#include "MissionItem.h"
+#include "PlanMasterController.h"
+#include "QGCMAVLink.h"
+#include "SimpleMissionItem.h"
 #include "TerrainQuery.h"
+
+namespace {
+
+/// The planned AMSL altitude `distance` along a path of (distance, altitude) points, linear between them
+double tagGridPlannedAmslAt(const QList<QPointF>& profile, double distance)
+{
+    if (distance <= profile.first().x()) {
+        return profile.first().y();
+    }
+    for (qsizetype i = 1; i < profile.count(); i++) {
+        const QPointF& from = profile[i - 1];
+        const QPointF& to = profile[i];
+        if (distance <= to.x()) {
+            const double span = to.x() - from.x();
+            return (span > 0.0) ? (from.y() + (to.y() - from.y()) * (distance - from.x()) / span) : to.y();
+        }
+    }
+    return profile.last().y();
+}
+
+}  // namespace
 
 TagGridItem::TagGridItem(PlanMasterController* masterController, bool flyView, CustomSettings* settings)
     : SurveyComplexItem(masterController, flyView, QString())
@@ -66,6 +95,13 @@ TagGridItem::TagGridItem(PlanMasterController* masterController, bool flyView, C
 
     _terrainTimer.setSingleShot(true);
     connect(&_terrainTimer, &QTimer::timeout, this, &TagGridItem::_terrainTimedOut);
+
+    // Terrain-calculated altitudes arrive after the build, and relative ones move with home
+    connect(this, &VisualMissionItem::readyForSaveStateChanged, this, &TagGridItem::_updateClearance);
+    if (masterController) {
+        connect(masterController->missionController(), &MissionController::plannedHomePositionChanged, this,
+                &TagGridItem::_updateClearance);
+    }
 }
 
 void TagGridItem::createGrid(const AutoGridSurvey::Params& params)
@@ -81,6 +117,7 @@ void TagGridItem::createGrid(const AutoGridSurvey::Params& params)
     _terrainAvailable = false;
     _terrainPath.clear();
     _terrainHeights.clear();
+    _lowestClearanceM = qQNaN();
 
     _updatingFacts = true;
     _laneDirectionFact.setRawValue(AutoGridSurvey::lanesAlong(params) ? CustomSettings::GridLanesAlong
@@ -135,6 +172,130 @@ QString TagGridItem::heightWarning() const
     return tr("Above %1 (%2 m): check the legal ceiling.").arg(verticalDistanceText(HEIGHT_SOFT_MAX_M), meters);
 }
 
+QString TagGridItem::clearanceText() const
+{
+    if (!std::isfinite(_lowestClearanceM)) {
+        return QString();
+    }
+    // Rounded down: never shown higher than it is
+    const double clearance =
+        std::floor(FactMetaData::metersToAppSettingsVerticalDistanceUnits(_lowestClearanceM).toDouble());
+    const QString text =
+        tr("Lowest clearance %1 %2")
+            .arg(QString::number(clearance, 'f', 0), FactMetaData::appSettingsVerticalDistanceUnitsString());
+    return clearanceLow() ? tr("%1. Low clearance over terrain: check the path").arg(text) : text;
+}
+
+QString TagGridItem::terrainUnavailableText() const
+{
+    if (!terrainUnavailable()) {
+        return QString();
+    }
+    // Without terrain data the grid flies at its relative altitude above home
+    const double plannedAmslM = _homeAmslM() + _params.altitudeM;
+    if (!std::isfinite(plannedAmslM)) {
+        return tr("Terrain data unavailable. Make sure the whole flight path clears terrain.");
+    }
+    return tr("Terrain data unavailable. Make sure the whole flight path clears terrain at %1 MSL.")
+        .arg(verticalDistanceText(plannedAmslM));
+}
+
+double TagGridItem::lowestClearanceM(const QList<QGeoCoordinate>& path, const SegmentHeights& heights,
+                                     const QList<QGeoCoordinate>& planned)
+{
+    if ((path.count() < 2) || (heights.count() != path.count() - 1) || (planned.count() < 2)) {
+        return qQNaN();
+    }
+    QList<QPointF> profile;
+    double distance = 0.0;
+    for (qsizetype i = 0; i < planned.count(); i++) {
+        if (!std::isfinite(planned[i].altitude())) {
+            return qQNaN();
+        }
+        if (i > 0) {
+            distance += planned[i - 1].distanceTo(planned[i]);
+        }
+        profile.append(QPointF(distance, planned[i].altitude()));
+    }
+
+    double lowest = std::numeric_limits<double>::infinity();
+    double start = 0.0;
+    for (qsizetype i = 0; i < heights.count(); i++) {
+        const double length = path[i].distanceTo(path[i + 1]);
+        const QList<double>& segment = heights[i];
+        for (qsizetype j = 0; j < segment.count(); j++) {
+            const double along = (segment.count() > 1) ? (length * j / (segment.count() - 1)) : 0.0;
+            lowest = std::min(lowest, tagGridPlannedAmslAt(profile, start + along) - segment[j]);
+        }
+        start += length;
+    }
+    return std::isfinite(lowest) ? lowest : qQNaN();
+}
+
+double TagGridItem::_homeAmslM() const
+{
+    PlanMasterController* const planMasterController = _builder.planMasterController();
+    if (!planMasterController) {
+        return qQNaN();
+    }
+    const QGeoCoordinate home = planMasterController->missionController()->plannedHomePosition();
+    return home.isValid() ? home.altitude() : qQNaN();
+}
+
+QList<QGeoCoordinate> TagGridItem::_plannedAmslPath()
+{
+    QList<QGeoCoordinate> planned;
+    if (!_builder.ready()) {
+        return planned;
+    }
+    QList<VisualMissionItem*> gridItems;
+    for (VisualMissionItem* const item : std::initializer_list<VisualMissionItem*>{
+             _builder.leadInItem(), this, _builder.leadOutItem(), _builder.returnItem()}) {
+        if (item) {
+            // A terrain-calculated altitude not yet known
+            if (item->readyForSaveState() != VisualMissionItem::ReadyForSave) {
+                return planned;
+            }
+            gridItems.append(item);
+        }
+    }
+
+    const double homeAmslM = _homeAmslM();
+    // The vehicle is hovering at the origin when the mission starts
+    const double originAmslM =
+        std::isfinite(_params.altitudeAmslM) ? _params.altitudeAmslM : (homeAmslM + _params.altitudeM);
+    planned.append(QGeoCoordinate(_params.origin.latitude(), _params.origin.longitude(), originAmslM));
+    QObject missionItemParent;
+    QList<MissionItem*> missionItems;
+    for (VisualMissionItem* const item : gridItems) {
+        item->appendMissionItems(missionItems, &missionItemParent);
+    }
+    for (const MissionItem* const item : missionItems) {
+        if (item->command() != MAV_CMD_NAV_WAYPOINT) {
+            continue;
+        }
+        double amslM = qQNaN();
+        if (item->frame() == MAV_FRAME_GLOBAL) {
+            amslM = item->param7();
+        } else if (item->frame() == MAV_FRAME_GLOBAL_RELATIVE_ALT) {
+            amslM = homeAmslM + item->param7();
+        }
+        planned.append(QGeoCoordinate(item->param5(), item->param6(), amslM));
+    }
+    return planned;
+}
+
+void TagGridItem::_updateClearance()
+{
+    const double clearance = (_terrainAvailable && !_terrainChecking)
+                                 ? lowestClearanceM(_terrainPath, _terrainHeights, _plannedAmslPath())
+                                 : qQNaN();
+    if ((clearance != _lowestClearanceM) && !(std::isnan(clearance) && std::isnan(_lowestClearanceM))) {
+        _lowestClearanceM = clearance;
+        emit terrainChanged();
+    }
+}
+
 QString TagGridItem::verticalDistanceText(double meters)
 {
     if (!std::isfinite(meters)) {
@@ -176,6 +337,11 @@ void TagGridItem::_rebuild()
     _updatingFacts = false;
 
     _builder.build(_params);
+    for (SimpleMissionItem* const item : {_builder.leadInItem(), _builder.leadOutItem(), _builder.returnItem()}) {
+        if (item) {
+            connect(item, &VisualMissionItem::readyForSaveStateChanged, this, &TagGridItem::_updateClearance);
+        }
+    }
     emit gridChanged();
     _queryTerrain();
 }
@@ -187,6 +353,7 @@ void TagGridItem::_queryTerrain()
     _terrainChecking = false;
     _terrainPath.clear();
     _terrainHeights.clear();
+    _lowestClearanceM = qQNaN();
     for (const QVariant& point : _builder.flightPath()) {
         _terrainPath.append(point.value<QGeoCoordinate>());
     }
@@ -233,6 +400,7 @@ void TagGridItem::_terrainQueryAnswered(int queryId, bool success, const Segment
             _params.heightAboveGroundM = _heightAboveGroundFact.rawValue().toDouble();
         }
     }
+    _updateClearance();
     emit terrainChanged();
 
     // Terrain following can't be flown without terrain data, and a greyed-out box couldn't be unticked

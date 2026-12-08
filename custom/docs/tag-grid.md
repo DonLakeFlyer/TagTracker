@@ -34,6 +34,11 @@ The drone flies the lanes, returns to the point the grid was created from and ho
 If the editor shows a message in place of the lane count, the grid can't be flown with the current values and the
 plan can't be uploaded. Change the values until the message goes away.
 
+Under the summary the editor shows the **Lowest clearance** over the terrain along the whole flight path, the legs
+from and back to the grid's origin included. Below 20 m it shows red: check the path. Without terrain data for the
+path it shows, in orange, the altitude above sea level the whole path must clear terrain at. Both are warnings only:
+the plan can still be uploaded.
+
 Change the grid by its values in the editor. Dragging the polygon on the map moves the lanes, but not the waypoints
 that lead the drone into and out of the grid or the waypoint it returns to.
 

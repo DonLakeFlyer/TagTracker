@@ -121,6 +121,24 @@ Rectangle {
         }
 
         QGCLabel {
+            objectName:         "tagGridEditor_clearance"
+            Layout.fillWidth:   true
+            wrapMode:           Text.WordWrap
+            color:              root.missionItem.clearanceLow ? qgcPal.colorRed : qgcPal.textPrimary
+            text:               root.missionItem.clearanceText
+            visible:            root.missionItem.gridError === "" && text !== ""
+        }
+
+        QGCLabel {
+            objectName:         "tagGridEditor_terrainUnavailable"
+            Layout.fillWidth:   true
+            wrapMode:           Text.WordWrap
+            color:              qgcPal.colorOrange
+            text:               root.missionItem.terrainUnavailableText
+            visible:            root.missionItem.gridError === "" && text !== ""
+        }
+
+        QGCLabel {
             objectName:         "tagGridEditor_error"
             Layout.fillWidth:   true
             wrapMode:           Text.WordWrap

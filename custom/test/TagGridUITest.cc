@@ -105,6 +105,9 @@ void TagGridUITest::_itemShowsGridEditor()
 
     // Offered once the terrain heights are in (the unit-test terrain is at 0 m here): ticked, the height shows
     QVERIFY2(waitForCondition([&] { return terrainBox->isEnabled(); }, 10000), "Terrain following not offered");
+    verifyVisibility(QStringLiteral("tagGridEditor_clearance"), true, QStringLiteral("terrain heights known"));
+    verifyVisibility(QStringLiteral("tagGridEditor_terrainUnavailable"), false,
+                     QStringLiteral("terrain heights known"));
     item->terrainFollow()->setRawValue(true);
     QVERIFY(terrainBox->property("checked").toBool());
     QCOMPARE(item->cameraCalc()->distanceMode(), QGroundControlQmlGlobal::AltitudeFrameCalcAboveTerrain);

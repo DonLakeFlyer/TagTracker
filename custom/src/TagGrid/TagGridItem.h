@@ -1,6 +1,8 @@
 #pragma once
 
+#include <cmath>
 #include <functional>
+#include <limits>
 
 #include <QtCore/QList>
 #include <QtCore/QTimer>
@@ -43,6 +45,12 @@ class TagGridItem : public SurveyComplexItem
     Q_PROPERTY(QString terrainStatus READ terrainStatus NOTIFY terrainChanged)
     /// The height above ground is over HEIGHT_SOFT_MAX_M with terrain following: a warning only. Empty otherwise.
     Q_PROPERTY(QString heightWarning READ heightWarning NOTIFY gridChanged)
+    /// Below MIN_TERRAIN_CLEARANCE_M: a warning only
+    Q_PROPERTY(bool clearanceLow READ clearanceLow NOTIFY terrainChanged)
+    /// "Lowest clearance 35 m", with the low-clearance warning when low. Empty until known.
+    Q_PROPERTY(QString clearanceText READ clearanceText NOTIFY terrainChanged)
+    /// Without terrain data for the path: the altitude it must clear terrain at. Empty otherwise.
+    Q_PROPERTY(QString terrainUnavailableText READ terrainUnavailableText NOTIFY terrainChanged)
 
 public:
     TagGridItem(PlanMasterController* masterController, bool flyView, CustomSettings* settings);
@@ -59,6 +67,8 @@ public:
     static constexpr int TERRAIN_TIMEOUT_MS = 10000;
     /// Above this height above ground the editor warns (the usual 120 m / 400 ft legal ceiling); it can still be flown
     static constexpr double HEIGHT_SOFT_MAX_M = 120.0;
+    /// Below this lowest clearance over terrain the editor warns in red; the grid can still be flown
+    static constexpr double MIN_TERRAIN_CLEARANCE_M = 20.0;
 
     /// Builds the grid from a vehicle pose and the settings' values. The item must already be in the mission.
     /// Without a height above ground in the params, it is filled in from the first terrain answer: the vehicle's AMSL
@@ -102,6 +112,28 @@ public:
 
     QString heightWarning() const;
 
+    /// Lowest planned altitude above terrain along the whole flight path, the legs out and back included (metres). NaN
+    /// until the current grid's terrain heights and its planned altitudes are both known.
+    double lowestClearance() const { return _lowestClearanceM; }
+
+    bool clearanceLow() const
+    {
+        return std::isfinite(_lowestClearanceM) && (_lowestClearanceM < MIN_TERRAIN_CLEARANCE_M);
+    }
+
+    /// Rounded down, in the app's vertical unit
+    QString clearanceText() const;
+
+    /// "Terrain data unavailable. Make sure the whole flight path clears terrain at 517 m MSL.": the grid's planned
+    /// AMSL altitude (the plan's home AMSL plus the relative altitude) in the app's vertical unit
+    QString terrainUnavailableText() const;
+
+    /// The lowest planned AMSL altitude minus terrain along `path`: the planned altitude is interpolated linearly in
+    /// distance along the path between the `planned` points (coordinates with AMSL altitudes, on the same path), and
+    /// compared with every terrain height. NaN if anything is missing.
+    [[nodiscard]] static double lowestClearanceM(const QList<QGeoCoordinate>& path, const SegmentHeights& heights,
+                                                 const QList<QGeoCoordinate>& planned);
+
     const AutoGridSurveyBuilder& builder() const { return _builder; }
 
     /// Replaces QGC's terrain query (tests stand in for missing terrain data)
@@ -126,6 +158,12 @@ private slots:
 private:
     void _queryTerrain();
     void _terrainTimedOut();
+    /// The planned flight: the origin at the vehicle's AMSL altitude, then every waypoint the grid flies with its AMSL
+    /// altitude. Empty until the grid is built and every altitude is known (terrain-calculated ones included).
+    QList<QGeoCoordinate> _plannedAmslPath();
+    void _updateClearance();
+    /// The plan's home AMSL altitude: relative altitudes are above it
+    double _homeAmslM() const;
     void _terrainQueryAnswered(int queryId, bool success, const SegmentHeights& heights);
 
     CustomSettings* _settings = nullptr;
@@ -154,4 +192,5 @@ private:
     /// The current grid's flight path and, once answered, its terrain heights
     QList<QGeoCoordinate> _terrainPath;
     SegmentHeights _terrainHeights;
+    double _lowestClearanceM = std::numeric_limits<double>::quiet_NaN();
 };
