@@ -7,6 +7,7 @@
 #include <QtCore/QScopeGuard>
 #include <QtCore/QSettings>
 #include <QtCore/QtMath>
+#include <QtTest/QSignalSpy>
 #include <QtTest/QTest>
 
 #include "AutoGridSurveyBuilder.h"
@@ -717,6 +718,34 @@ void TagGridTest::_terrainUnavailableWarning()
              QStringLiteral("Terrain data unavailable. Make sure the whole flight path clears terrain at 40 m MSL."));
     QVERIFY(timed->clearanceText().isEmpty());
     QVERIFY(timed->gridError().isEmpty());
+}
+
+void TagGridTest::_summary()
+{
+    const auto restoreUnits = tagGridTestMetricUnits();
+    const std::unique_ptr<PlanMasterController> plan = tagGridTestPlan();
+    TagGridItem* const item = tagGridTestItem(plan.get(), tagGridTestAnswer(true, 0.0));
+    QVERIFY(item);
+    AutoGridSurvey::Params params = tagGridTestGridParams();
+    params.altitudeAmslM = 38.4;
+    item->createGrid(params);
+
+    const QString minutes = QString::number(item->estimatedMinutes(), 'f', 1);
+    QCOMPARE(item->summary(), QStringLiteral("6 lanes, about %1 min, alt 30 m").arg(minutes));
+    item->terrainFollow()->setRawValue(true);
+    QCOMPARE(item->summary(), QStringLiteral("6 lanes, about %1 min, 38 m above terrain").arg(minutes));
+
+    // In the app's vertical unit
+    QSignalSpy gridChangedSpy(item, &TagGridItem::gridChanged);
+    tagGridTestSetUnits(true);
+    QVERIFY(gridChangedSpy.count() > 0);
+    QCOMPARE(item->summary(), QStringLiteral("6 lanes, about %1 min, 125 ft above terrain").arg(minutes));
+    item->terrainFollow()->setRawValue(false);
+    QCOMPARE(item->summary(), QStringLiteral("6 lanes, about %1 min, alt 98 ft").arg(minutes));
+
+    // A grid which can't be flown has no summary
+    item->cruiseSpeed()->setRawValue(0.0);
+    QVERIFY(item->summary().isEmpty());
 }
 
 UT_REGISTER_TEST(TagGridTest, TestLabel::Unit)

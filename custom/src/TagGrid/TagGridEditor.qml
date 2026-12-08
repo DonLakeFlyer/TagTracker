@@ -116,7 +116,7 @@ Rectangle {
             objectName:         "tagGridEditor_summary"
             Layout.fillWidth:   true
             wrapMode:           Text.WordWrap
-            text:               qsTr("%1 lanes, about %2 min").arg(root.missionItem.laneCount).arg(root.missionItem.estimatedMinutes.toFixed(1))
+            text:               root.missionItem.summary
             visible:            root.missionItem.gridError === ""
         }
 

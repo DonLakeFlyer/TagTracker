@@ -27,4 +27,5 @@ private slots:
     void _clearanceIncludesLegsOutAndBack();
     void _clearanceWithQgcTerrain();
     void _terrainUnavailableWarning();
+    void _summary();
 };

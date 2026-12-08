@@ -39,6 +39,8 @@ class TagGridItem : public SurveyComplexItem
     Q_PROPERTY(QString gridError READ gridError NOTIFY gridChanged)
     Q_PROPERTY(int laneCount READ laneCount NOTIFY gridChanged)
     Q_PROPERTY(double estimatedMinutes READ estimatedMinutes NOTIFY gridChanged)
+    /// "6 lanes, about 3.4 min, alt 30 m", or "…, 38 m above terrain", in the app's units. Empty if it can't be flown.
+    Q_PROPERTY(QString summary READ summary NOTIFY gridChanged)
     /// Terrain following can be turned on: the terrain heights and the height above ground are known
     Q_PROPERTY(bool terrainFollowAvailable READ terrainFollowAvailable NOTIFY terrainChanged)
     /// Why terrain following can't be turned on yet, or "Getting terrain heights…". Empty otherwise.
@@ -96,6 +98,8 @@ public:
     int laneCount() const { return _builder.laneCount(); }
 
     double estimatedMinutes() const { return _builder.estimatedTimeS() / 60.0; }
+
+    QString summary() const;
 
     /// The last terrain query found terrain heights for the whole flight path
     bool terrainAvailable() const { return _terrainAvailable; }

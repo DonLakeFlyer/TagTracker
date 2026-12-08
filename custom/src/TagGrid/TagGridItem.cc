@@ -13,8 +13,10 @@
 #include "MissionItem.h"
 #include "PlanMasterController.h"
 #include "QGCMAVLink.h"
+#include "SettingsManager.h"
 #include "SimpleMissionItem.h"
 #include "TerrainQuery.h"
+#include "UnitsSettings.h"
 
 namespace {
 
@@ -102,6 +104,11 @@ TagGridItem::TagGridItem(PlanMasterController* masterController, bool flyView, C
         connect(masterController->missionController(), &MissionController::plannedHomePositionChanged, this,
                 &TagGridItem::_updateClearance);
     }
+
+    // The editor's text follows a change of the app's vertical unit
+    Fact* const verticalUnits = SettingsManager::instance()->unitsSettings()->verticalDistanceUnits();
+    connect(verticalUnits, &Fact::rawValueChanged, this, &TagGridItem::gridChanged);
+    connect(verticalUnits, &Fact::rawValueChanged, this, &TagGridItem::terrainChanged);
 }
 
 void TagGridItem::createGrid(const AutoGridSurvey::Params& params)
@@ -135,6 +142,17 @@ void TagGridItem::createGrid(const AutoGridSurvey::Params& params)
     _updatingFacts = false;
 
     _rebuild();
+}
+
+QString TagGridItem::summary() const
+{
+    if (!_builder.ready()) {
+        return QString();
+    }
+    const QString altitude = _params.terrainFollow
+                                 ? tr("%1 above terrain").arg(verticalDistanceText(_params.heightAboveGroundM))
+                                 : tr("alt %1").arg(verticalDistanceText(_params.altitudeM));
+    return tr("%1 lanes, about %2 min, %3").arg(laneCount()).arg(QString::number(estimatedMinutes(), 'f', 1), altitude);
 }
 
 bool TagGridItem::terrainFollowAvailable() const
