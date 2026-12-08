@@ -570,6 +570,15 @@ void TagGridTest::_lowestClearanceMaths()
     // Anything missing: unknown
     QVERIFY(std::isnan(TagGridItem::lowestClearanceM(path, {{90.0, 90.0}}, planned)));
     QVERIFY(std::isnan(TagGridItem::lowestClearanceM(path, heights, {})));
+    // The vehicle starts 5 m above the terrain at a: the leg out counts only where it is lower than that
+    const TagGridItem::SegmentHeights startLow{{95.0, 100.0, 90.0}, {90.0, 90.0, 90.0, 90.0}};
+    QVERIFY(std::abs(TagGridItem::lowestClearanceM(path, startLow, planned) - 50.0) < 0.01);
+    const TagGridItem::SegmentHeights ridge{{95.0, 118.0, 90.0}, {90.0, 90.0, 90.0, 90.0}};
+    QVERIFY(std::abs(TagGridItem::lowestClearanceM(path, ridge, planned) - 2.0) < 0.01);
+    // No terrain heights for the leg out: the rest of the path still counts
+    const TagGridItem::SegmentHeights noOrigin{{}, {90.0, 90.0, 90.0, 90.0}};
+    QVERIFY(std::abs(TagGridItem::lowestClearanceM(path, noOrigin, planned) - 50.0) < 0.01);
+
     QList<QGeoCoordinate> noAltitude = planned;
     noAltitude[1].setAltitude(qQNaN());
     QVERIFY(std::isnan(TagGridItem::lowestClearanceM(path, heights, noAltitude)));
@@ -647,6 +656,66 @@ void TagGridTest::_clearanceIncludesLegsOutAndBack()
             QVERIFY(item->gridError().isEmpty());
         }
     }
+}
+
+void TagGridTest::_clearanceLegOut()
+{
+    // Flat terrain at 10 m AMSL; the grid flies at 40 m AMSL, 30 m above it. The vehicle hovers 15 m above the
+    // terrain when the grid is made: its own height is not flagged, the grid's is shown.
+    const auto restoreUnits = tagGridTestMetricUnits();
+    for (const bool along : {true, false}) {
+        AutoGridSurvey::Params params = tagGridTestFlatParams(along);
+        params.altitudeAmslM = 25.0;
+
+        const std::unique_ptr<PlanMasterController> plan = tagGridTestFlatPlan();
+        QVERIFY(plan);
+        TagGridItem* const item = tagGridTestItem(plan.get(), tagGridTestAnswer(true, 10.0));
+        QVERIFY(item);
+        item->createGrid(params);
+        QVERIFY2(std::abs(item->lowestClearance() - 30.0) < 1e-6, qPrintable(QString::number(item->lowestClearance())));
+        QCOMPARE(item->clearanceText(), QStringLiteral("Lowest clearance 30 m"));
+        QVERIFY(!item->clearanceLow());
+
+        // A 20 m ridge halfway along the leg out, where the drone climbing from 25 m to 40 m AMSL is at 32.5 m: 12.5 m
+        // above the ridge, lower than the 15 m it started with, so it still counts
+        const std::unique_ptr<PlanMasterController> ridgePlan = tagGridTestFlatPlan();
+        QVERIFY(ridgePlan);
+        TagGridItem* const ridgeItem =
+            tagGridTestItem(ridgePlan.get(), [](const QList<QGeoCoordinate>& path, TagGridTestTerrainDone done) {
+                TagGridItem::SegmentHeights heights = tagGridTestFlatHeights(path, 10.0);
+                heights[0][1] = 20.0;
+                done(true, heights);
+            });
+        QVERIFY(ridgeItem);
+        ridgeItem->createGrid(params);
+        QVERIFY2(std::abs(ridgeItem->lowestClearance() - 12.5) < 0.01,
+                 qPrintable(QStringLiteral("along %1: %2").arg(along).arg(ridgeItem->lowestClearance())));
+        QVERIFY(ridgeItem->clearanceLow());
+    }
+}
+
+void TagGridTest::_clearanceVehicleBelowTerrain()
+{
+    // As in SITL, where Gazebo's ground is flat: the vehicle 2 m "below" the flat 10 m terrain, and a grid flown
+    // 10 m above the terrain. The line gives the grid's own lowest clearance, not the vehicle's -2 m.
+    const auto restoreUnits = tagGridTestMetricUnits();
+    const std::unique_ptr<PlanMasterController> plan = tagGridTestFlatPlan();
+    QVERIFY(plan);
+    auto* const item = qobject_cast<TagGridItem*>(plan->missionController()->insertComplexMissionItem(
+        TagGridItem::itemName, UnitTestTerrainData::flat10Region.center(), -1));
+    QVERIFY(item);
+    AutoGridSurvey::Params params = tagGridTestFlatParams(true);
+    params.altitudeAmslM = 8.0;
+    item->createGrid(params);
+    QTRY_VERIFY_WITH_TIMEOUT(std::isfinite(item->lowestClearance()), 10000);
+    QVERIFY2(std::abs(item->lowestClearance() - 30.0) < 0.01, qPrintable(QString::number(item->lowestClearance())));
+
+    item->terrainFollow()->setRawValue(true);
+    item->heightAboveGround()->setRawValue(10.0);
+    QTRY_VERIFY_WITH_TIMEOUT(std::isfinite(item->lowestClearance()), 10000);
+    QVERIFY2(std::abs(item->lowestClearance() - 10.0) < 0.01, qPrintable(QString::number(item->lowestClearance())));
+    QCOMPARE(item->clearanceText(),
+             QStringLiteral("Lowest clearance 10 m. Low clearance over terrain: check the path"));
 }
 
 void TagGridTest::_clearanceWithQgcTerrain()

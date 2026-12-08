@@ -25,6 +25,8 @@ private slots:
     void _clearance_data();
     void _clearance();
     void _clearanceIncludesLegsOutAndBack();
+    void _clearanceLegOut();
+    void _clearanceVehicleBelowTerrain();
     void _clearanceWithQgcTerrain();
     void _terrainUnavailableWarning();
     void _summary();

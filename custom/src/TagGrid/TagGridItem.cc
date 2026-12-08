@@ -237,6 +237,9 @@ double TagGridItem::lowestClearanceM(const QList<QGeoCoordinate>& path, const Se
         profile.append(QPointF(distance, planned[i].altitude()));
     }
 
+    // The vehicle already has its clearance at the origin: the leg out counts only where it is lower than that
+    const double originClearanceM =
+        heights.first().isEmpty() ? std::numeric_limits<double>::infinity() : (profile.first().y() - heights[0][0]);
     double lowest = std::numeric_limits<double>::infinity();
     double start = 0.0;
     for (qsizetype i = 0; i < heights.count(); i++) {
@@ -244,7 +247,10 @@ double TagGridItem::lowestClearanceM(const QList<QGeoCoordinate>& path, const Se
         const QList<double>& segment = heights[i];
         for (qsizetype j = 0; j < segment.count(); j++) {
             const double along = (segment.count() > 1) ? (length * j / (segment.count() - 1)) : 0.0;
-            lowest = std::min(lowest, tagGridPlannedAmslAt(profile, start + along) - segment[j]);
+            const double clearance = tagGridPlannedAmslAt(profile, start + along) - segment[j];
+            if ((i > 0) || (clearance < originClearanceM)) {
+                lowest = std::min(lowest, clearance);
+            }
         }
         start += length;
     }

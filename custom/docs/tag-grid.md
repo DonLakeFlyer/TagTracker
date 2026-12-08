@@ -35,7 +35,9 @@ If the editor shows a message in place of the lane count, the grid can't be flow
 plan can't be uploaded. Change the values until the message goes away.
 
 Under the summary the editor shows the **Lowest clearance** over the terrain along the whole flight path, the legs
-from and back to the grid's origin included. Below 20 m it shows red: check the path. Without terrain data for the
+from and back to the grid's origin included. The leg from the origin counts only where it is lower than the drone's
+own height above the ground when the grid was created, so hovering low doesn't set it off. Below 20 m it shows red:
+check the path. Without terrain data for the
 path it shows, in orange, the altitude above sea level the whole path must clear terrain at. Both are warnings only:
 the plan can still be uploaded.
 

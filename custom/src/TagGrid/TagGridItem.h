@@ -116,8 +116,9 @@ public:
 
     QString heightWarning() const;
 
-    /// Lowest planned altitude above terrain along the whole flight path, the legs out and back included (metres). NaN
-    /// until the current grid's terrain heights and its planned altitudes are both known.
+    /// Lowest planned altitude above terrain along the whole flight path, the legs out and back included (metres); on
+    /// the leg out, only where it is lower than the vehicle's own clearance at the origin. NaN until the current
+    /// grid's terrain heights and its planned altitudes are both known.
     double lowestClearance() const { return _lowestClearanceM; }
 
     bool clearanceLow() const
@@ -134,7 +135,9 @@ public:
 
     /// The lowest planned AMSL altitude minus terrain along `path`: the planned altitude is interpolated linearly in
     /// distance along the path between the `planned` points (coordinates with AMSL altitudes, on the same path), and
-    /// compared with every terrain height. NaN if anything is missing.
+    /// compared with every terrain height. path[0] is the origin, where the vehicle starts: on the leg out (the first
+    /// segment) a height counts only where the clearance is lower than the vehicle's own at the origin, so the
+    /// vehicle's height when the grid was made is never flagged. NaN if anything is missing.
     [[nodiscard]] static double lowestClearanceM(const QList<QGeoCoordinate>& path, const SegmentHeights& heights,
                                                  const QList<QGeoCoordinate>& planned);
 
