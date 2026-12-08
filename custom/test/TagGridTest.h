@@ -28,4 +28,7 @@ private slots:
     void _clearanceWithQgcTerrain();
     void _terrainUnavailableWarning();
     void _summary();
+    void _timeEstimate_data();
+    void _timeEstimate();
+    void _timeLimitCountsWaypoints();
 };

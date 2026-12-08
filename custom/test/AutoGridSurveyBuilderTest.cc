@@ -870,9 +870,14 @@ void AutoGridSurveyBuilderTest::_flightPathAndTime()
     for (qsizetype i = 1; i < path.count(); i++) {
         length += path[i - 1].value<QGeoCoordinate>().distanceTo(path[i].value<QGeoCoordinate>());
     }
-    QVERIFY(std::abs(builder.estimatedTimeS() - length / params.cruiseSpeedMS) < 1e-6);
-    QCOMPARE(builder.summary(), QStringLiteral("100×100 m, 20 m lanes, ~%1 min, alt 30 m")
-                                    .arg(QString::number(length / params.cruiseSpeedMS / 60.0, 'f', 1)));
+    // The path at the cruise speed, plus a fixed time for each waypoint after the origin
+    QCOMPARE(builder.waypointCount(), int(path.count() - 1));
+    const double expectedTimeS =
+        length / params.cruiseSpeedMS + (path.count() - 1) * AutoGridSurvey::TIME_PER_WAYPOINT_S;
+    QVERIFY(std::abs(builder.estimatedTimeS() - expectedTimeS) < 1e-6);
+    QCOMPARE(
+        builder.summary(),
+        QStringLiteral("100×100 m, 20 m lanes, ~%1 min, alt 30 m").arg(QString::number(expectedTimeS / 60.0, 'f', 1)));
 }
 
 void AutoGridSurveyBuilderTest::_validation_data()

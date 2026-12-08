@@ -748,4 +748,65 @@ void TagGridTest::_summary()
     QVERIFY(item->summary().isEmpty());
 }
 
+void TagGridTest::_timeEstimate_data()
+{
+    QTest::addColumn<bool>("along");
+    QTest::addColumn<double>("flownS");
+
+    // Flown in SITL: sitl_runs/2026-12-07_normal_2 and _3, mission_time_s
+    QTest::newRow("along") << true << 201.3;
+    QTest::newRow("across") << false << 215.7;
+}
+
+void TagGridTest::_timeEstimate()
+{
+    QFETCH(bool, along);
+    QFETCH(double, flownS);
+
+    const std::unique_ptr<PlanMasterController> plan = tagGridTestPlan();
+    TagGridItem* const item = tagGridTestItem(plan.get(), tagGridTestAnswer(true, 0.0));
+    QVERIFY(item);
+    AutoGridSurvey::Params params = tagGridTestGridParams();
+    params.laneDirection = along ? AutoGridSurvey::LaneDirection::Along : AutoGridSurvey::LaneDirection::Across;
+    item->createGrid(params);
+    QVERIFY2(item->gridError().isEmpty(), qPrintable(item->gridError()));
+
+    const AutoGridSurveyBuilder& builder = item->builder();
+    const double estimateS = builder.estimatedTimeS();
+    const double waypointsS = builder.waypointCount() * AutoGridSurvey::TIME_PER_WAYPOINT_S;
+    QCOMPARE(AutoGridSurvey::TIME_PER_WAYPOINT_S, 1.2);
+    QCOMPARE(builder.waypointCount(), along ? 25 : 27);
+    QVERIFY2(std::abs(estimateS - flownS) <= 0.1 * flownS,
+             qPrintable(QStringLiteral("estimate %1 s (path %2 s + waypoints %3 s), flown %4 s")
+                            .arg(estimateS)
+                            .arg(estimateS - waypointsS)
+                            .arg(waypointsS)
+                            .arg(flownS)));
+    QCOMPARE(item->estimatedMinutes(), estimateS / 60.0);
+}
+
+void TagGridTest::_timeLimitCountsWaypoints()
+{
+    // A grid within 20 minutes on its path length alone, but not with its waypoints' time added
+    const std::unique_ptr<PlanMasterController> plan = tagGridTestPlan();
+    TagGridItem* const item = tagGridTestItem(plan.get(), tagGridTestAnswer(true, 0.0));
+    QVERIFY(item);
+    AutoGridSurvey::Params params = tagGridTestGridParams();
+    params.laneDirection = AutoGridSurvey::LaneDirection::Across;
+    params.widthM = 400.0;
+    params.depthM = 400.0;
+    params.spacingM = 10.0;
+    params.cruiseSpeedMS = 20.0;
+    item->createGrid(params);
+    QVERIFY2(item->gridError().isEmpty(), qPrintable(item->gridError()));
+
+    const AutoGridSurveyBuilder& builder = item->builder();
+    const double waypointsS = builder.waypointCount() * AutoGridSurvey::TIME_PER_WAYPOINT_S;
+    const double pathM = (builder.estimatedTimeS() - waypointsS) * params.cruiseSpeedMS;
+    const double speed = pathM / (AutoGridSurvey::MAX_GRID_TIME_S - waypointsS / 2.0);
+    item->cruiseSpeed()->setRawValue(speed);
+    QVERIFY(pathM / speed < AutoGridSurvey::MAX_GRID_TIME_S);
+    QVERIFY2(item->gridError().startsWith(QStringLiteral("Grid would take about")), qPrintable(item->gridError()));
+}
+
 UT_REGISTER_TEST(TagGridTest, TestLabel::Unit)
