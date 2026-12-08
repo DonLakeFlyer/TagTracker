@@ -391,7 +391,8 @@ bool AutoGridSurveyBuilder::_build()
     }
     _flightPath.append(QVariant::fromValue(_params.origin));
     _laneCount = static_cast<int>(transectPoints.count() / pointsPerTransect);
-    _estimatedTimeS = autoGridPathLengthM(_flightPath) / _params.cruiseSpeedMS + _survey->additionalTimeDelay();
+    _estimatedTimeS = autoGridPathLengthM(_flightPath) / _params.cruiseSpeedMS +
+                      waypointCount() * AutoGridSurvey::TIME_PER_WAYPOINT_S + _survey->additionalTimeDelay();
 
     if (_estimatedTimeS > AutoGridSurvey::MAX_GRID_TIME_S) {
         return _fail(tr("Grid would take about %1 min (limit %2 min). Reduce the size or increase the lane spacing.")

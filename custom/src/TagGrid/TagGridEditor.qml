@@ -71,12 +71,24 @@ Rectangle {
         }
 
         FactCheckBoxSlider {
+            objectName:         "tagGridEditor_terrainFollow"
             Layout.fillWidth:   true
             text:               qsTr("Terrain following")
             fact:               root.missionItem.terrainFollow
+            enabled:            root.missionItem.terrainFollowAvailable
+        }
+
+        QGCLabel {
+            objectName:         "tagGridEditor_terrainStatus"
+            Layout.fillWidth:   true
+            wrapMode:           Text.WordWrap
+            text:               root.missionItem.terrainStatus
+            visible:            text !== ""
         }
 
         FactTextFieldSlider {
+            id:                 heightField
+            objectName:         "tagGridEditor_heightAboveGround"
             Layout.fillWidth:   true
             allowUsingMinMax:   true
             label:              qsTr("Height above ground")
@@ -84,12 +96,46 @@ Rectangle {
             visible:            root.missionItem.terrainFollow.rawValue
         }
 
+        // The value shows red above the legal ceiling
+        Binding {
+            target:     heightField.textField.textField
+            property:   "textColor"
+            value:      root.missionItem.heightWarning !== "" ? qgcPal.colorRed : qgcPal.textPrimary
+        }
+
+        QGCLabel {
+            objectName:         "tagGridEditor_heightWarning"
+            Layout.fillWidth:   true
+            wrapMode:           Text.WordWrap
+            color:              qgcPal.colorRed
+            text:               root.missionItem.heightWarning
+            visible:            root.missionItem.terrainFollow.rawValue && text !== ""
+        }
+
         QGCLabel {
             objectName:         "tagGridEditor_summary"
             Layout.fillWidth:   true
             wrapMode:           Text.WordWrap
-            text:               qsTr("%1 lanes, about %2 min").arg(root.missionItem.laneCount).arg(root.missionItem.estimatedMinutes.toFixed(1))
+            text:               root.missionItem.summary
             visible:            root.missionItem.gridError === ""
+        }
+
+        QGCLabel {
+            objectName:         "tagGridEditor_clearance"
+            Layout.fillWidth:   true
+            wrapMode:           Text.WordWrap
+            color:              root.missionItem.clearanceLow ? qgcPal.colorRed : qgcPal.textPrimary
+            text:               root.missionItem.clearanceText
+            visible:            root.missionItem.gridError === "" && text !== ""
+        }
+
+        QGCLabel {
+            objectName:         "tagGridEditor_terrainUnavailable"
+            Layout.fillWidth:   true
+            wrapMode:           Text.WordWrap
+            color:              qgcPal.colorOrange
+            text:               root.missionItem.terrainUnavailableText
+            visible:            root.missionItem.gridError === "" && text !== ""
         }
 
         QGCLabel {

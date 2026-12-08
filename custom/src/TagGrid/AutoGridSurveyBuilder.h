@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <limits>
 
 #include <QtCore/QHash>
@@ -25,6 +26,12 @@ namespace AutoGridSurvey {
 constexpr double MIN_GRID_ALTITUDE_M = 10.0;
 /// Longest grid: the leg out to the survey, the survey, and the leg back to the origin
 constexpr double MAX_GRID_TIME_S = 20.0 * 60.0;
+/// The time estimate adds this for each waypoint flown, for the corners and speed-ups the path length / speed leaves
+/// out. Path length / speed alone was 13-16 % low in every default grid flown in SITL from 2026-12-03 to 12-07 (6 m/s,
+/// MPC_ACC_HOR 1.5, NAV_ACC_RAD 5): along the heading 173 s for 198-204 s flown (25 waypoints), across it 185 s for
+/// 213-219 s (27 waypoints). 1.1 s fits both on average; this rounds up, so the estimate errs towards the slowest
+/// flights (203 s and 217 s), as it also sets the 20 minute limit.
+constexpr double TIME_PER_WAYPOINT_S = 1.2;
 /// Lane k must lie within this of its row: y = k·s across the heading, x = −W/2 + k·s along it (checked on every
 /// build)
 constexpr double LANE_ROW_TOLERANCE_M = 1.0;
@@ -79,6 +86,9 @@ struct Params
     /// Flown with terrain following: Survey's distance to surface and the return waypoint's height above terrain
     double heightAboveGroundM = std::numeric_limits<double>::quiet_NaN();
     double maxSpeedMS = std::numeric_limits<double>::quiet_NaN();  ///< MPC_XY_VEL_MAX, NaN = unknown (no check)
+    /// The vehicle's altitude above mean sea level at creation, NaN = unknown. With the terrain height at the origin it
+    /// gives the vehicle's real height above the ground there.
+    double altitudeAmslM = std::numeric_limits<double>::quiet_NaN();
 };
 
 /// Survey and CameraCalc keep their options as SettingsFacts in Survey's settings group, the Plan view's remembered
@@ -215,9 +225,13 @@ public:
     /// Survey's lanes, each as the mean crossLaneOffsetM() of its points, sorted from lane 0's row
     QList<double> laneRows() const;
 
-    /// Horizontal length of flightPath() (the lead-in and lead-out legs included) / cruise speed, plus Survey's own
-    /// additional time delay
+    /// Horizontal length of flightPath() (the lead-in and lead-out legs included) / cruise speed, plus
+    /// TIME_PER_WAYPOINT_S for each waypoint flown (every flightPath() point after the origin), plus Survey's own
+    /// additional time delay. The 20 minute limit (MAX_GRID_TIME_S) applies to it.
     double estimatedTimeS() const { return _estimatedTimeS; }
+
+    /// The waypoints flown: every flightPath() point after the origin
+    int waypointCount() const { return std::max(0, static_cast<int>(_flightPath.count()) - 1); }
 
     QString summary() const;
 

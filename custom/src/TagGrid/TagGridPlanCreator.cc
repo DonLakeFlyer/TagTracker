@@ -71,6 +71,7 @@ AutoGridSurvey::Params TagGridPlanCreator::gridParams(Vehicle* vehicle, CustomSe
                                    << params.headingDeg;
     }
     params.altitudeM = vehicle->altitudeRelative()->rawValue().toDouble();
+    params.altitudeAmslM = vehicle->altitudeAMSL()->rawValue().toDouble();
 
     params.laneDirection = (settings->gridLaneDirection()->rawValue().toUInt() == CustomSettings::GridLanesAcross)
                                ? AutoGridSurvey::LaneDirection::Across

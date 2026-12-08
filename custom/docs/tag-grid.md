@@ -22,13 +22,24 @@ same path, but opens with the standard Survey editor.
       number of lanes.
     - **Speed** and **Start side**.
     - **Terrain following** and **Height above ground** - fly at a height above the terrain instead of at the
-      drone's current altitude. Needs terrain data for the area.
+      drone's current altitude. It starts off. It can be turned on once the terrain heights for the grid are in
+      ("Getting terrain heights…"): from the terrain tiles already downloaded, or from the elevation server when
+      online. Without them it stays greyed out, with "No terrain data for this grid". The height starts as the
+      drone's real height above the ground at the grid's origin, its altitude above sea level minus the terrain
+      there. Above 120 m it shows red with a reminder to check the legal ceiling, but it can still be flown.
 1. Upload the plan, return to the **Fly** view and start the mission.
 
 The drone flies the lanes, returns to the point the grid was created from and holds there.
 
 If the editor shows a message in place of the lane count, the grid can't be flown with the current values and the
 plan can't be uploaded. Change the values until the message goes away.
+
+Under the summary the editor shows the **Lowest clearance** over the terrain along the whole flight path, the legs
+from and back to the grid's origin included. The leg from the origin counts only where it is lower than the drone's
+own height above the ground when the grid was created, so hovering low doesn't set it off. Below 20 m it shows red:
+check the path. Without terrain data for the
+path it shows, in orange, the altitude above sea level the whole path must clear terrain at. Both are warnings only:
+the plan can still be uploaded.
 
 Change the grid by its values in the editor. Dragging the polygon on the map moves the lanes, but not the waypoints
 that lead the drone into and out of the grid or the waypoint it returns to.
