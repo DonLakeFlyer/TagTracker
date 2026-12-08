@@ -31,4 +31,5 @@ private slots:
     void _timeEstimate_data();
     void _timeEstimate();
     void _timeLimitCountsWaypoints();
+    void _logLine();
 };

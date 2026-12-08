@@ -7,6 +7,7 @@
 #include <QtCore/QPointF>
 #include <QtCore/QtNumeric>
 
+#include "CustomLoggingCategory.h"
 #include "CustomSettings.h"
 #include "FactMetaData.h"
 #include "MissionController.h"
@@ -314,6 +315,35 @@ void TagGridItem::_updateClearance()
     }
 }
 
+QString TagGridItem::logLine(const AutoGridSurvey::Params& params, int laneCount, int waypointCount,
+                             const QString& summary, const QString& error)
+{
+    return QStringLiteral(
+               "Tag Grid: origin %1, %2 heading %3 alt %4 width %5 depth %6 spacing %7 speed %8 side %9 "
+               "turnaround %10 alternate %11 terrain %12 heightAboveGround %13 amsl %14 maxSpeed %15 "
+               "lanes %16 waypoints %17 summary \"%18\" direction %19 error \"%20\"")
+        .arg(params.origin.latitude(), 0, 'f', 7)
+        .arg(params.origin.longitude(), 0, 'f', 7)
+        .arg(params.headingDeg, 0, 'f', 2)
+        .arg(params.altitudeM, 0, 'f', 1)
+        .arg(params.widthM)
+        .arg(params.depthM)
+        .arg(params.spacingM)
+        .arg(params.cruiseSpeedMS)
+        .arg((params.startSide == AutoGridSurvey::StartSide::Left) ? QStringLiteral("Left") : QStringLiteral("Right"))
+        .arg(params.turnaroundM)
+        .arg(params.alternateTransects ? QStringLiteral("on") : QStringLiteral("off"))
+        .arg(params.terrainFollow ? QStringLiteral("on") : QStringLiteral("off"))
+        .arg(params.heightAboveGroundM, 0, 'f', 1)
+        .arg(params.altitudeAmslM, 0, 'f', 1)
+        .arg(params.maxSpeedMS)
+        .arg(laneCount)
+        .arg(waypointCount)
+        .arg(summary)
+        .arg(AutoGridSurvey::lanesAlong(params) ? QStringLiteral("Along") : QStringLiteral("Across"))
+        .arg(error);
+}
+
 QString TagGridItem::verticalDistanceText(double meters)
 {
     if (!std::isfinite(meters)) {
@@ -360,6 +390,8 @@ void TagGridItem::_rebuild()
             connect(item, &VisualMissionItem::readyForSaveStateChanged, this, &TagGridItem::_updateClearance);
         }
     }
+    qCDebug(CustomPluginLog).noquote() << logLine(_params, laneCount(), _builder.waypointCount(), summary(),
+                                                  _builder.error());
     emit gridChanged();
     _queryTerrain();
 }

@@ -809,4 +809,26 @@ void TagGridTest::_timeLimitCountsWaypoints()
     QVERIFY2(item->gridError().startsWith(QStringLiteral("Grid would take about")), qPrintable(item->gridError()));
 }
 
+void TagGridTest::_logLine()
+{
+    AutoGridSurvey::Params params = tagGridTestGridParams();
+    params.headingDeg = 37.456;
+    params.altitudeAmslM = 520.44;
+    params.maxSpeedMS = 12.0;
+    QCOMPARE(TagGridItem::logLine(params, 6, 25, QStringLiteral("6 lanes, about 3.4 min, alt 30 m"), QString()),
+             QStringLiteral("Tag Grid: origin 47.3977000, 8.5456000 heading 37.46 alt 30.0 width 100 depth 100 spacing "
+                            "20 speed 6 side Left turnaround 15 alternate on terrain off heightAboveGround nan amsl "
+                            "520.4 maxSpeed 12 lanes 6 waypoints 25 summary \"6 lanes, about 3.4 min, alt 30 m\" "
+                            "direction Along error \"\""));
+
+    params.laneDirection = AutoGridSurvey::LaneDirection::Across;
+    params.startSide = AutoGridSurvey::StartSide::Right;
+    params.terrainFollow = true;
+    params.heightAboveGroundM = 38.0;
+    const QString line = TagGridItem::logLine(params, 6, 27, QString(), QStringLiteral("Some error."));
+    QVERIFY2(line.contains(QStringLiteral(" side Right ")), qPrintable(line));
+    QVERIFY2(line.contains(QStringLiteral(" terrain on heightAboveGround 38.0 ")), qPrintable(line));
+    QVERIFY2(line.endsWith(QStringLiteral(" direction Across error \"Some error.\"")), qPrintable(line));
+}
+
 UT_REGISTER_TEST(TagGridTest, TestLabel::Unit)

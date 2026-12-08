@@ -149,6 +149,11 @@ public:
     /// A vertical distance in the app's unit, whole metres or feet, e.g. "120 m"
     static QString verticalDistanceText(double meters);
 
+    /// The CustomPluginLog line written each time the grid is built, which the SITL scripts read: "Tag Grid: origin
+    /// LAT, LON heading H alt … amsl … heightAboveGround … direction Along|Across", with the heading to 0.01°
+    [[nodiscard]] static QString logLine(const AutoGridSurvey::Params& params, int laneCount, int waypointCount,
+                                         const QString& summary, const QString& error);
+
     /// Type name for MissionController::insertComplexMissionItem
     static constexpr const char* itemName = "TagGrid";
 
