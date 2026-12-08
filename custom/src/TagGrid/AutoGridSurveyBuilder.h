@@ -79,6 +79,9 @@ struct Params
     /// Flown with terrain following: Survey's distance to surface and the return waypoint's height above terrain
     double heightAboveGroundM = std::numeric_limits<double>::quiet_NaN();
     double maxSpeedMS = std::numeric_limits<double>::quiet_NaN();  ///< MPC_XY_VEL_MAX, NaN = unknown (no check)
+    /// The vehicle's altitude above mean sea level at creation, NaN = unknown. With the terrain height at the origin it
+    /// gives the vehicle's real height above the ground there.
+    double altitudeAmslM = std::numeric_limits<double>::quiet_NaN();
 };
 
 /// Survey and CameraCalc keep their options as SettingsFacts in Survey's settings group, the Plan view's remembered

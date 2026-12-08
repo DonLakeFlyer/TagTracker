@@ -1,5 +1,11 @@
 #pragma once
 
+#include <functional>
+
+#include <QtCore/QList>
+#include <QtCore/QTimer>
+#include <QtPositioning/QGeoCoordinate>
+
 #include "AutoGridSurveyBuilder.h"
 #include "Fact.h"
 #include "SurveyComplexItem.h"
@@ -9,6 +15,10 @@ class CustomSettings;
 /// The Survey of a tag grid plan: a small grid ahead of the vehicle pose it was created from. Its editor
 /// shows the grid's values instead of Survey's options, and every change rebuilds the grid (AutoGridSurveyBuilder).
 /// The values start from the settings and apply to this plan only.
+///
+/// Every built grid's flight path gets QGC's terrain query (the one Survey uses for terrain following), answered from
+/// the downloaded terrain tiles or, when online, the elevation server. Terrain following is offered only once it has
+/// answered: the height above ground starts as the vehicle's real height above the ground at the origin.
 ///
 /// Saving writes a plain Survey, so a reloaded plan flies the same path but opens with Survey's own editor.
 class TagGridItem : public SurveyComplexItem
@@ -27,11 +37,32 @@ class TagGridItem : public SurveyComplexItem
     Q_PROPERTY(QString gridError READ gridError NOTIFY gridChanged)
     Q_PROPERTY(int laneCount READ laneCount NOTIFY gridChanged)
     Q_PROPERTY(double estimatedMinutes READ estimatedMinutes NOTIFY gridChanged)
+    /// Terrain following can be turned on: the terrain heights and the height above ground are known
+    Q_PROPERTY(bool terrainFollowAvailable READ terrainFollowAvailable NOTIFY terrainChanged)
+    /// Why terrain following can't be turned on yet, or "Getting terrain heights…". Empty otherwise.
+    Q_PROPERTY(QString terrainStatus READ terrainStatus NOTIFY terrainChanged)
+    /// The height above ground is over HEIGHT_SOFT_MAX_M with terrain following: a warning only. Empty otherwise.
+    Q_PROPERTY(QString heightWarning READ heightWarning NOTIFY gridChanged)
 
 public:
     TagGridItem(PlanMasterController* masterController, bool flyView, CustomSettings* settings);
 
+    /// Terrain heights (AMSL) along each segment of a path, as QGC's TerrainPolyPathQuery gives them: segment i from
+    /// point i to i + 1, evenly spaced, its first and last heights at its ends
+    using SegmentHeights = QList<QList<double>>;
+
+    /// Asks, asynchronously, for the terrain heights along a flight path
+    using TerrainQuery = std::function<void(const QList<QGeoCoordinate>& path,
+                                            std::function<void(bool success, const SegmentHeights& heights)> done)>;
+
+    /// No answer from the terrain query within this counts as no terrain data
+    static constexpr int TERRAIN_TIMEOUT_MS = 10000;
+    /// Above this height above ground the editor warns (the usual 120 m / 400 ft legal ceiling); it can still be flown
+    static constexpr double HEIGHT_SOFT_MAX_M = 120.0;
+
     /// Builds the grid from a vehicle pose and the settings' values. The item must already be in the mission.
+    /// Without a height above ground in the params, it is filled in from the first terrain answer: the vehicle's AMSL
+    /// altitude at creation minus the terrain height at the origin, to the metre.
     void createGrid(const AutoGridSurvey::Params& params);
 
     Fact* laneDirection() { return &_laneDirectionFact; }
@@ -56,18 +87,47 @@ public:
 
     double estimatedMinutes() const { return _builder.estimatedTimeS() / 60.0; }
 
+    /// The last terrain query found terrain heights for the whole flight path
+    bool terrainAvailable() const { return _terrainAvailable; }
+
+    /// A terrain query for the current grid is waiting for its answer
+    bool terrainChecking() const { return _terrainChecking; }
+
+    /// The last terrain query failed or timed out
+    bool terrainUnavailable() const { return _terrainAnswered && !_terrainAvailable; }
+
+    bool terrainFollowAvailable() const;
+
+    QString terrainStatus() const;
+
+    QString heightWarning() const;
+
     const AutoGridSurveyBuilder& builder() const { return _builder; }
+
+    /// Replaces QGC's terrain query (tests stand in for missing terrain data)
+    void setTerrainQuery(TerrainQuery terrainQuery) { _terrainQuery = std::move(terrainQuery); }
+
+    /// The terrain query timeout for the following queries (tests shorten it)
+    void setTerrainTimeoutMsecs(int msecs) { _terrainTimeoutMsecs = msecs; }
+
+    /// A vertical distance in the app's unit, whole metres or feet, e.g. "120 m"
+    static QString verticalDistanceText(double meters);
 
     /// Type name for MissionController::insertComplexMissionItem
     static constexpr const char* itemName = "TagGrid";
 
 signals:
     void gridChanged();
+    void terrainChanged();
 
 private slots:
     void _rebuild();
 
 private:
+    void _queryTerrain();
+    void _terrainTimedOut();
+    void _terrainQueryAnswered(int queryId, bool success, const SegmentHeights& heights);
+
     CustomSettings* _settings = nullptr;
     AutoGridSurvey::Params _params;
     bool _created = false;
@@ -83,4 +143,15 @@ private:
     Fact _heightAboveGroundFact;
 
     AutoGridSurveyBuilder _builder;
+
+    TerrainQuery _terrainQuery;
+    QTimer _terrainTimer;
+    int _terrainTimeoutMsecs = TERRAIN_TIMEOUT_MS;
+    int _terrainQueryId = 0;
+    bool _terrainChecking = false;
+    bool _terrainAnswered = false;
+    bool _terrainAvailable = false;
+    /// The current grid's flight path and, once answered, its terrain heights
+    QList<QGeoCoordinate> _terrainPath;
+    SegmentHeights _terrainHeights;
 };

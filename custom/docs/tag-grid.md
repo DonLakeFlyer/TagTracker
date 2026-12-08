@@ -22,7 +22,11 @@ same path, but opens with the standard Survey editor.
       number of lanes.
     - **Speed** and **Start side**.
     - **Terrain following** and **Height above ground** - fly at a height above the terrain instead of at the
-      drone's current altitude. Needs terrain data for the area.
+      drone's current altitude. It starts off. It can be turned on once the terrain heights for the grid are in
+      ("Getting terrain heights…"): from the terrain tiles already downloaded, or from the elevation server when
+      online. Without them it stays greyed out, with "No terrain data for this grid". The height starts as the
+      drone's real height above the ground at the grid's origin, its altitude above sea level minus the terrain
+      there. Above 120 m it shows red with a reminder to check the legal ceiling, but it can still be flown.
 1. Upload the plan, return to the **Fly** view and start the mission.
 
 The drone flies the lanes, returns to the point the grid was created from and holds there.

@@ -5,6 +5,7 @@
 #include <QtTest/QTest>
 
 #include "AutoGridSurveyBuilder.h"
+#include "CameraCalc.h"
 #include "MissionController.h"
 #include "QmlObjectListModel.h"
 #include "TagGridItem.h"
@@ -87,12 +88,32 @@ void TagGridUITest::_itemShowsGridEditor()
     params.origin = tagGridUiMapCenter;
     params.headingDeg = 37.5;
     params.altitudeM = 30.0;
+    params.altitudeAmslM = 30.0;
     item->createGrid(params);
     QVERIFY2(item->gridError().isEmpty(), qPrintable(item->gridError()));
 
     QQuickItem* const editor = _inspectorEditor(item);
     QVERIFY2(editor, "Tag grid editor did not load");
     QCOMPARE(editor->objectName(), QStringLiteral("tagGridEditor"));
+
+    // A new grid: terrain following off, in the box and in the grid, and no height field
+    QQuickItem* const terrainBox = findVisibleItem(_rootItem, QStringLiteral("tagGridEditor_terrainFollow"));
+    QVERIFY(terrainBox);
+    QVERIFY(!terrainBox->property("checked").toBool());
+    QCOMPARE(item->cameraCalc()->distanceMode(), QGroundControlQmlGlobal::AltitudeFrameRelative);
+    verifyVisibility(QStringLiteral("tagGridEditor_heightAboveGround"), false, QStringLiteral("terrain following off"));
+
+    // Offered once the terrain heights are in (the unit-test terrain is at 0 m here): ticked, the height shows
+    QVERIFY2(waitForCondition([&] { return terrainBox->isEnabled(); }, 10000), "Terrain following not offered");
+    item->terrainFollow()->setRawValue(true);
+    QVERIFY(terrainBox->property("checked").toBool());
+    QCOMPARE(item->cameraCalc()->distanceMode(), QGroundControlQmlGlobal::AltitudeFrameCalcAboveTerrain);
+    verifyVisibility(QStringLiteral("tagGridEditor_heightAboveGround"), true, QStringLiteral("terrain following on"));
+    verifyVisibility(QStringLiteral("tagGridEditor_heightWarning"), false, QStringLiteral("at 30 m"));
+    item->heightAboveGround()->setRawValue(130.0);
+    verifyVisibility(QStringLiteral("tagGridEditor_heightWarning"), true, QStringLiteral("above 120 m"));
+    item->terrainFollow()->setRawValue(false);
+    verifyVisibility(QStringLiteral("tagGridEditor_heightAboveGround"), false, QStringLiteral("terrain following off"));
     verifyVisibility(QStringLiteral("tagGridEditor_summary"), true, QStringLiteral("valid grid"));
     verifyVisibility(QStringLiteral("tagGridEditor_error"), false, QStringLiteral("valid grid"));
     QQuickItem* const summary = findVisibleItem(_rootItem, QStringLiteral("tagGridEditor_summary"));

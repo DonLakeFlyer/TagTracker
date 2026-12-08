@@ -15,4 +15,10 @@ private slots:
     void _gridFollowsEdits();
     void _invalidGridCantBeUploaded();
     void _surveyDefaultsKept();
+    void _newGridTerrainFollowOff();
+    void _heightPrefill_data();
+    void _heightPrefill();
+    void _terrainUnavailable();
+    void _terrainTimeout();
+    void _heightWarning();
 };

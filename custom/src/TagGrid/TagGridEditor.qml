@@ -71,17 +71,45 @@ Rectangle {
         }
 
         FactCheckBoxSlider {
+            objectName:         "tagGridEditor_terrainFollow"
             Layout.fillWidth:   true
             text:               qsTr("Terrain following")
             fact:               root.missionItem.terrainFollow
+            enabled:            root.missionItem.terrainFollowAvailable
+        }
+
+        QGCLabel {
+            objectName:         "tagGridEditor_terrainStatus"
+            Layout.fillWidth:   true
+            wrapMode:           Text.WordWrap
+            text:               root.missionItem.terrainStatus
+            visible:            text !== ""
         }
 
         FactTextFieldSlider {
+            id:                 heightField
+            objectName:         "tagGridEditor_heightAboveGround"
             Layout.fillWidth:   true
             allowUsingMinMax:   true
             label:              qsTr("Height above ground")
             fact:               root.missionItem.heightAboveGround
             visible:            root.missionItem.terrainFollow.rawValue
+        }
+
+        // The value shows red above the legal ceiling
+        Binding {
+            target:     heightField.textField.textField
+            property:   "textColor"
+            value:      root.missionItem.heightWarning !== "" ? qgcPal.colorRed : qgcPal.textPrimary
+        }
+
+        QGCLabel {
+            objectName:         "tagGridEditor_heightWarning"
+            Layout.fillWidth:   true
+            wrapMode:           Text.WordWrap
+            color:              qgcPal.colorRed
+            text:               root.missionItem.heightWarning
+            visible:            root.missionItem.terrainFollow.rawValue && text !== ""
         }
 
         QGCLabel {
