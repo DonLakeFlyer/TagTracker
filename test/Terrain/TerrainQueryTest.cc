@@ -1,6 +1,7 @@
 #include "TerrainQueryTest.h"
 
 #include <QtCore/QMetaObject>
+#include <QtCore/QPointer>
 #include <QtCore/QRegularExpression>
 #include <QtCore/QTimer>
 #include <QtTest/QSignalSpy>
@@ -286,6 +287,23 @@ void TerrainQueryTest::_testPolyPathQueryFailureClearsAccumulatedSegments()
     const QList<TerrainPathQuery::PathHeightInfo_t> clearedSegments =
         qvariant_cast<QList<TerrainPathQuery::PathHeightInfo_t>>(failureArgs.at(1));
     QVERIFY(clearedSegments.isEmpty());
+}
+
+void TerrainQueryTest::_testPolyPathQueryAutoDeletesAfterFailure()
+{
+    auto* const query = new TerrainPolyPathQuery(true, this);
+    QPointer<TerrainPolyPathQuery> guardedQuery(query);
+    QSignalSpy spy(query, &TerrainPolyPathQuery::terrainDataReceived);
+    QVERIFY(spy.isValid());
+
+    const TerrainPathQuery::PathHeightInfo_t emptySegment{};
+    const bool invoked = QMetaObject::invokeMethod(query, "_terrainDataReceived", Qt::DirectConnection,
+                                                   Q_ARG(bool, false),
+                                                   Q_ARG(TerrainPathQuery::PathHeightInfo_t, emptySegment));
+    QVERIFY(invoked);
+    QCOMPARE(spy.count(), 1);
+    QVERIFY(!spy.takeFirst().at(0).toBool());
+    QTRY_VERIFY_WITH_TIMEOUT(guardedQuery.isNull(), TestTimeout::shortMs());
 }
 
 UT_REGISTER_TEST(TerrainQueryTest, TestLabel::Integration, TestLabel::Terrain)

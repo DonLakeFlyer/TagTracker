@@ -48,6 +48,14 @@ public:
     DEFINE_SETTINGFACT(pythonK)
     DEFINE_SETTINGFACT(pythonFalseAlarmMode)
     DEFINE_SETTINGFACT(pythonFalseAlarmProbability)
+    DEFINE_SETTINGFACT(gridLaneDirection)
+    DEFINE_SETTINGFACT(gridWidth)
+    DEFINE_SETTINGFACT(gridDepth)
+    DEFINE_SETTINGFACT(gridLaneSpacing)
+    DEFINE_SETTINGFACT(gridCruiseSpeed)
+    DEFINE_SETTINGFACT(gridStartSide)
+    DEFINE_SETTINGFACT(gridTurnaroundDistance)
+    DEFINE_SETTINGFACT(gridAlternateTransects)
 
     enum AntennaType {
         OmniAntenna = 0,
@@ -76,6 +84,21 @@ public:
         SurveyDetection = 2
     };
     Q_ENUM(DetectionFlightMode)
+
+    // Tag grid start side: which way the first half lane goes
+    enum GridStartSide
+    {
+        GridStartLeft = 0,
+        GridStartRight = 1
+    };
+    Q_ENUM(GridStartSide)
+
+    enum GridLaneDirection
+    {
+        GridLanesAlong = 0,
+        GridLanesAcross = 1
+    };
+    Q_ENUM(GridLaneDirection)
 
     bool isPythonMode() { return detectionFlightMode()->rawValue().toUInt() != SurveyDetection; }
 

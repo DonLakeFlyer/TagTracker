@@ -304,6 +304,9 @@ void TerrainPolyPathQuery::_terrainDataReceived(bool success, const TerrainPathQ
     if (!success) {
         _rgPathHeightInfo.clear();
         emit terrainDataReceived(false, _rgPathHeightInfo);
+        if (_autoDelete) {
+            deleteLater();
+        }
         return;
     }
 

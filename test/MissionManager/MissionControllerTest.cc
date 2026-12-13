@@ -311,6 +311,115 @@ void MissionControllerTest::_setupVisualItemSignals(VisualMissionItem* visualIte
     QVERIFY(visualItemSpy.init(visualItem));
 }
 
+void MissionControllerTest::_testHomePositionFromUnderwayVehicleIsNotMovable()
+{
+    _initForFirmwareType(MAV_AUTOPILOT_PX4);
+
+    Vehicle* const vehicle = _masterController->managerVehicle();
+    QGeoCoordinate vehicleHome(47.3977, 8.5456, 488.0);
+    vehicle->_setHomePosition(vehicleHome);
+
+    // A takeoff planned at the launch location before the vehicle is underway, at a home planned elsewhere
+    const QGeoCoordinate plannedHome = vehicleHome.atDistanceAndAzimuth(200.0, 180.0);
+    _missionController->setHomePosition(plannedHome);
+    auto* const takeoffItem = qobject_cast<TakeoffMissionItem*>(_missionController->insertTakeoffItem(plannedHome, 1));
+    QVERIFY(takeoffItem);
+    QVERIFY(takeoffItem->launchTakeoffAtSameLocation());
+    QCOMPARE_COORDS(takeoffItem->coordinate(), plannedHome, kCoordToleranceMeters);
+
+    QSignalSpy fromVehicleSpy(_missionController, &MissionController::homePositionFromVehicleChanged);
+    QVERIFY(!_missionController->homePositionFromVehicle());
+    // The airborne transition creates QGCPressure, which warns on hosts without a pressure backend
+    ignoreLogMessage("Utilities.QGCSensors", QtWarningMsg,
+                     QRegularExpression(QStringLiteral("Failed to connect to pressure backend")));
+    ignoreLogMessage("Utilities.QGCSensors", QtWarningMsg,
+                     QRegularExpression(QStringLiteral("Error Initializing Pressure Sensor")));
+    vehicle->_setUnderway(true);
+    QVERIFY(_missionController->homePositionFromVehicle());
+    QCOMPARE(fromVehicleSpy.count(), 1);
+    QVERIFY(_missionController->homePositionSet());
+
+    // The takeoff follows home to the vehicle's, then and when the vehicle's home moves
+    QCOMPARE_COORDS(takeoffItem->coordinate(), vehicleHome, kCoordToleranceMeters);
+    QGeoCoordinate updatedVehicleHome = vehicleHome.atDistanceAndAzimuth(50.0, 270.0);
+    vehicle->_setHomePosition(updatedVehicleHome);
+    QCOMPARE_COORDS(takeoffItem->coordinate(), updatedVehicleHome, kCoordToleranceMeters);
+    vehicle->_setHomePosition(vehicleHome);
+    QCOMPARE_COORDS(takeoffItem->coordinate(), vehicleHome, kCoordToleranceMeters);
+
+    _missionController->setHomePosition(Coord::zurich());
+    QCOMPARE(_missionController->plannedHomePosition(), vehicleHome);
+
+    MissionSettingsItem* const settingsItem = _missionController->visualItems()->value<MissionSettingsItem*>(0);
+    QVERIFY(settingsItem);
+    const QGeoCoordinate waypoint = vehicleHome.atDistanceAndAzimuth(100.0, 90.0);
+    auto* const waypointItem =
+        qobject_cast<SimpleMissionItem*>(_missionController->insertSimpleMissionItem(waypoint, -1));
+    QVERIFY(waypointItem);
+
+    const QGeoCoordinate movedHome = vehicleHome.atDistanceAndAzimuth(300.0, 45.0);
+    const QGeoCoordinate expectedWaypoint =
+        movedHome.atDistanceAndAzimuth(vehicleHome.distanceTo(waypoint), vehicleHome.azimuthTo(waypoint));
+    _missionController->repositionMission(movedHome, true, true);
+    QCOMPARE_COORDS(settingsItem->coordinate(), vehicleHome, kCoordToleranceMeters);
+    QCOMPARE_COORDS(waypointItem->coordinate(), expectedWaypoint, kCoordToleranceMeters);
+
+    const QGeoCoordinate offsetWaypoint = expectedWaypoint.atDistanceAndAzimuth(25.0, 90.0);
+    _missionController->offsetMission(25.0, 0.0, 0.0, true, true);
+    QCOMPARE_COORDS(settingsItem->coordinate(), vehicleHome, kCoordToleranceMeters);
+    QCOMPARE_COORDS(waypointItem->coordinate(), offsetWaypoint, kCoordToleranceMeters);
+
+    // Nor through a takeoff item: its launch marker is the home position, and so is a takeoff at the same location
+    QVERIFY(takeoffItem->launchTakeoffAtSameLocation());
+    takeoffItem->setCoordinate(movedHome);
+    QCOMPARE_COORDS(settingsItem->coordinate(), vehicleHome, kCoordToleranceMeters);
+    QCOMPARE_COORDS(takeoffItem->coordinate(), vehicleHome, kCoordToleranceMeters);
+    QVERIFY(takeoffItem->setProperty("launchCoordinate", QVariant::fromValue(movedHome)));
+    QCOMPARE_COORDS(settingsItem->coordinate(), vehicleHome, kCoordToleranceMeters);
+
+    // A takeoff away from the launch location still moves: only its launch marker is the home position
+    TakeoffMissionItem separateTakeoff(_masterController.get(), false /* flyView */, settingsItem, false /* forLoad */);
+    QVERIFY(separateTakeoff.setProperty("launchTakeoffAtSameLocation", false));
+    separateTakeoff.setCoordinate(movedHome);
+    QCOMPARE_COORDS(separateTakeoff.coordinate(), movedHome, kCoordToleranceMeters);
+    QCOMPARE_COORDS(settingsItem->coordinate(), vehicleHome, kCoordToleranceMeters);
+
+    vehicle->_setUnderway(false);
+    QVERIFY(!_missionController->homePositionFromVehicle());
+    takeoffItem->setCoordinate(movedHome);
+    QCOMPARE_COORDS(settingsItem->coordinate(), movedHome, kCoordToleranceMeters);
+    _missionController->setHomePosition(Coord::zurich());
+    QCOMPARE(_missionController->plannedHomePosition().latitude(), Coord::zurich().latitude());
+}
+
+void MissionControllerTest::_testPlanLoadKeepsUnderwayVehicleHome()
+{
+    _initForFirmwareType(MAV_AUTOPILOT_PX4);
+
+    // A plan saved with its own home position
+    _missionController->setHomePosition(Coord::zurich());
+    QTemporaryDir tempDir;
+    QVERIFY(tempDir.isValid());
+    const QString planFile = tempDir.filePath(QStringLiteral("saved_home.plan"));
+    QVERIFY(_masterController->saveToFile(planFile));
+
+    Vehicle* const vehicle = _masterController->managerVehicle();
+    QGeoCoordinate vehicleHome(47.3977, 8.5456, 488.0);
+    vehicle->_setHomePosition(vehicleHome);
+    // The airborne transition creates QGCPressure, which warns on hosts without a pressure backend
+    ignoreLogMessage("Utilities.QGCSensors", QtWarningMsg,
+                     QRegularExpression(QStringLiteral("Failed to connect to pressure backend")));
+    ignoreLogMessage("Utilities.QGCSensors", QtWarningMsg,
+                     QRegularExpression(QStringLiteral("Error Initializing Pressure Sensor")));
+    vehicle->_setUnderway(true);
+    QVERIFY(_missionController->homePositionFromVehicle());
+
+    // Loading the saved plan doesn't replace the underway vehicle's home with the file's
+    _masterController->loadFromFile(planFile);
+    QVERIFY(_missionController->homePositionFromVehicle());
+    QCOMPARE(_missionController->plannedHomePosition(), vehicleHome);
+}
+
 void MissionControllerTest::_testInsertValidityHomePositionGating()
 {
     _initForFirmwareType(MAV_AUTOPILOT_PX4);

@@ -176,7 +176,9 @@ QGCFlickable {
             }
 
             Loader {
+                // The vehicle's home altitude isn't the user's to change (homePositionFromVehicle)
                 active: root._missionController.homePositionSet && root._settingsItem !== null && root._settingsItem.terrainQueryFailed
+                            && !root._missionController.homePositionFromVehicle
 
                 sourceComponent: FactTextField {
                     objectName: "planPanel_homeAltitude"

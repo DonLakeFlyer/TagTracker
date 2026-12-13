@@ -672,7 +672,10 @@ bool MissionController::_loadJsonMissionFileV2(const QJsonObject& json, QmlObjec
         return false;
     }
     MissionSettingsItem* settingsItem = new MissionSettingsItem(_masterController, _flyView);
-    settingsItem->setCoordinate(homeCoordinate);
+    // An underway vehicle's home, taken at construction, wins over the file's
+    if (!settingsItem->homePositionFromVehicle()) {
+        settingsItem->setCoordinate(homeCoordinate);
+    }
     visualItems->insert(0, settingsItem);
     qCDebug(MissionControllerLog) << "plannedHomePosition" << homeCoordinate;
 
@@ -799,7 +802,10 @@ bool MissionController::_loadTextMissionFile(QTextStream& stream, QmlObjectListM
             SimpleMissionItem* item = new SimpleMissionItem(_masterController, _flyView, true /* forLoad */);
             if (item->load(stream)) {
                 if (firstItem && plannedHomePositionInFile) {
-                    settingsItem->setCoordinate(item->coordinate());
+                    // An underway vehicle's home, taken at construction, wins over the file's
+                    if (!settingsItem->homePositionFromVehicle()) {
+                        settingsItem->setCoordinate(item->coordinate());
+                    }
                 } else {
                     if (TakeoffMissionItem::isTakeoffCommand(static_cast<MAV_CMD>(item->command()))) {
                         // This needs to be a TakeoffMissionItem
@@ -1573,6 +1579,7 @@ void MissionController::_initAllVisualItems(void)
     connect(_settingsItem, &MissionSettingsItem::coordinateChanged,     this, &MissionController::_recalcMissionFlightStatus);
     connect(_settingsItem, &MissionSettingsItem::coordinateChanged,     this, &MissionController::plannedHomePositionChanged);
     connect(_settingsItem, &MissionSettingsItem::coordinateChanged,     this, &MissionController::homePositionSetChanged);
+    connect(_settingsItem, &MissionSettingsItem::homePositionFromVehicleChanged, this, &MissionController::homePositionFromVehicleChanged);
 
     for (int i=0; i<_visualItems->count(); i++) {
         VisualMissionItem* item = qobject_cast<VisualMissionItem*>(_visualItems->get(i));
@@ -1593,6 +1600,7 @@ void MissionController::_initAllVisualItems(void)
     emit containsItemsChanged();
     emit plannedHomePositionChanged(plannedHomePosition());
     emit homePositionSetChanged();
+    emit homePositionFromVehicleChanged();
 
     if (!_flyView) {
         setCurrentPlanViewSeqNum(0, true);
@@ -1606,6 +1614,7 @@ void MissionController::_deinitAllVisualItems(void)
     disconnect(_settingsItem, &MissionSettingsItem::coordinateChanged, this, &MissionController::_recalcMissionFlightStatus);
     disconnect(_settingsItem, &MissionSettingsItem::coordinateChanged, this, &MissionController::plannedHomePositionChanged);
     disconnect(_settingsItem, &MissionSettingsItem::coordinateChanged, this, &MissionController::homePositionSetChanged);
+    disconnect(_settingsItem, &MissionSettingsItem::homePositionFromVehicleChanged, this, &MissionController::homePositionFromVehicleChanged);
 
     for (int i=0; i<_visualItems->count(); i++) {
         _deinitVisualItem(qobject_cast<VisualMissionItem*>(_visualItems->get(i)));
@@ -1928,9 +1937,14 @@ bool MissionController::homePositionSet(void) const
     return _settingsItem && _settingsItem->coordinate().isValid();
 }
 
+bool MissionController::homePositionFromVehicle(void) const
+{
+    return _settingsItem && _settingsItem->homePositionFromVehicle();
+}
+
 void MissionController::setHomePosition(QGeoCoordinate coordinate)
 {
-    if (_settingsItem) {
+    if (_settingsItem && !_settingsItem->homePositionFromVehicle()) {
         _settingsItem->setCoordinate(coordinate);
     }
 }
@@ -2234,6 +2248,10 @@ void MissionController::repositionMission(const QGeoCoordinate& newHome,
             continue;
         }
 
+        if (item == _settingsItem && homePositionFromVehicle()) {
+            continue;
+        }
+
         if ((!repositionTakeoffItems && item->isTakeoffItem()) ||
             (!repositionLandingItems && item->isLandCommand())) {
             continue;
@@ -2271,6 +2289,10 @@ void MissionController::offsetMission(double eastMeters,
         for (int i = 0; i < _visualItems->count(); ++i) {
             auto* item = qobject_cast<VisualMissionItem*>(_visualItems->get(i));
             if (!item || !item->specifiesCoordinate() || item->isStandaloneCoordinate()) {
+                continue;
+            }
+
+            if (item == _settingsItem && homePositionFromVehicle()) {
                 continue;
             }
 

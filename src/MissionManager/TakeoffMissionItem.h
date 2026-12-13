@@ -21,8 +21,11 @@ public:
 
     Q_PROPERTY(QGeoCoordinate   launchCoordinate            READ launchCoordinate               WRITE _setLaunchCoordinate              NOTIFY launchCoordinateChanged)
     Q_PROPERTY(bool             launchTakeoffAtSameLocation READ launchTakeoffAtSameLocation    WRITE _setLaunchTakeoffAtSameLocation   NOTIFY launchTakeoffAtSameLocationChanged)
+    /// true: the launch coordinate is an underway vehicle's home position and can't be moved (MissionSettingsItem)
+    Q_PROPERTY(bool homePositionFromVehicle READ homePositionFromVehicle NOTIFY homePositionFromVehicleChanged)
 
     QGeoCoordinate launchCoordinate(void) const;
+    bool homePositionFromVehicle(void) const;
     bool launchTakeoffAtSameLocation(void) const { return _launchTakeoffAtSameLocation; }
 
     static bool isTakeoffCommand(MAV_CMD command);
@@ -49,13 +52,14 @@ public:
 signals:
     void launchCoordinateChanged(const QGeoCoordinate& launchCoordinate);
     void launchTakeoffAtSameLocationChanged(bool launchTakeoffAtSameLocation);
+    void homePositionFromVehicleChanged(bool homePositionFromVehicle);
 
 private:
     void _init(bool forLoad);
     void _initLaunchTakeoffAtSameLocation(void);
     void _setLaunchCoordinate(const QGeoCoordinate& launchCoordinate);
     void _setLaunchTakeoffAtSameLocation(bool launchTakeoffAtSameLocation);
-
+    void _followVehicleHomePosition(void);
 
     MissionSettingsItem* _settingsItem;
     bool _launchTakeoffAtSameLocation = true;

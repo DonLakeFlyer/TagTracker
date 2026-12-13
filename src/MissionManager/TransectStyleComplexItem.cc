@@ -568,6 +568,12 @@ void TransectStyleComplexItem::_updateFlightPathSegmentsDontCallDirectly(void)
         break;
     }
 
+    const QGeoCoordinate flightPathStart = _flightPathStart();
+    if (flightPathStart.isValid() && !_visualTransectPoints.isEmpty() && !_flightPathSegments.isEmpty()) {
+        _appendFlightPathSegment(FlightPathSegment::SegmentTypeGeneric, flightPathStart, flightPathStart.altitude(),
+                                 _visualTransectPoints.first().value<QGeoCoordinate>(), amslEntryAlt(), true);
+    }
+
     _flightPathSegments.endResetModel();
 
     if (_cTerrainCollisionSegments != 0) {
@@ -583,10 +589,18 @@ void TransectStyleComplexItem::_queryTransectsPathHeightInfo(void)
     _rgPathHeightInfo.clear();
     emit readyForSaveStateChanged();
 
+    // A query still in flight is for transects which no longer exist
+    if (_currentTerrainPolyPathQuery) {
+        disconnect(_currentTerrainPolyPathQuery, nullptr, this, nullptr);
+        _currentTerrainPolyPathQuery = nullptr;
+    }
+
     if (_transects.count()) {
         // We don't actually send the query until this timer times out. This way we only send
         // the latest request if we get a bunch in a row.
         _terrainPolyPathQueryTimer.start();
+    } else {
+        _terrainPolyPathQueryTimer.stop();
     }
 }
 
@@ -655,6 +669,18 @@ void TransectStyleComplexItem::_polyPathTerrainData(bool success, const QList<Te
 
     _rgPathHeightInfo.clear();
     emit readyForSaveStateChanged();
+
+    // One path segment between each pair of consecutive transect points. Anything else is an answer for
+    // transects which have since changed.
+    qsizetype segmentCount = -1;
+    for (const QList<CoordInfo_t>& transect : _transects) {
+        segmentCount += transect.count();
+    }
+    if (success && (segmentCount < 1 || rgPathHeightInfo.count() != segmentCount)) {
+        qCDebug(TransectStyleComplexItemLog) << "Ignoring terrain data for a different path"
+                                             << "segments:" << rgPathHeightInfo.count() << "expected:" << segmentCount;
+        success = false;
+    }
 
     if (success) {
         // Now that we have terrain data we can adjust
@@ -1360,6 +1386,10 @@ void TransectStyleComplexItem::addKMLVisuals(KMLPlanDomDocument& domDocument)
 void TransectStyleComplexItem::_recalcComplexDistance(void)
 {
     _complexDistance = 0;
+    const QGeoCoordinate flightPathStart = _flightPathStart();
+    if (flightPathStart.isValid() && !_visualTransectPoints.isEmpty()) {
+        _complexDistance += flightPathStart.distanceTo(_visualTransectPoints.first().value<QGeoCoordinate>());
+    }
     for (int i=0; i<_visualTransectPoints.count() - 1; i++) {
         _complexDistance += _visualTransectPoints[i].value<QGeoCoordinate>().distanceTo(_visualTransectPoints[i+1].value<QGeoCoordinate>());
     }

@@ -136,7 +136,9 @@ protected slots:
 
 protected:
     virtual void _rebuildTransectsPhase1    (void) = 0; ///< Rebuilds the _transects array
-    virtual void _recalcCameraShots         (void) = 0;
+    virtual void _recalcCameraShots(void) = 0;
+
+    virtual QGeoCoordinate _flightPathStart(void) const { return {}; }
     /// Survey area boundaries for export, outer boundary first followed by any holes
     virtual QList<QList<QGeoCoordinate>> _surveyAreaBoundaries(void) const;
 

@@ -106,7 +106,9 @@ void ComplexMissionItem::addKMLVisuals(KMLPlanDomDocument& /* domDocument */)
     // Default implementation has no visuals
 }
 
-void ComplexMissionItem::_appendFlightPathSegment(FlightPathSegment::SegmentType segmentType, const QGeoCoordinate& coord1, double coord1AMSLAlt, const QGeoCoordinate& coord2, double coord2AMSLAlt)
+void ComplexMissionItem::_appendFlightPathSegment(FlightPathSegment::SegmentType segmentType,
+                                                  const QGeoCoordinate& coord1, double coord1AMSLAlt,
+                                                  const QGeoCoordinate& coord2, double coord2AMSLAlt, bool prepend)
 {
     FlightPathSegment* segment = new FlightPathSegment(segmentType, coord1, coord1AMSLAlt, coord2, coord2AMSLAlt, true /* queryTerrainData */, this /* parent */);
 
@@ -116,7 +118,11 @@ void ComplexMissionItem::_appendFlightPathSegment(FlightPathSegment::SegmentType
 
     // Signals may have been emitted in contructor so we need to deal with that now since they were missed
 
-    _flightPathSegments.append(segment);
+    if (prepend) {
+        _flightPathSegments.insert(0, segment);
+    } else {
+        _flightPathSegments.append(segment);
+    }
     if (segment->terrainCollision()) {
         emit _segmentTerrainCollisionChanged(true);
     }

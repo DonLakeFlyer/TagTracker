@@ -19,4 +19,5 @@ private slots:
     void _testPolyPathQueryEmptyPath();
     void _testPolyPathQuerySingleCoord();
     void _testPolyPathQueryFailureClearsAccumulatedSegments();
+    void _testPolyPathQueryAutoDeletesAfterFailure();
 };

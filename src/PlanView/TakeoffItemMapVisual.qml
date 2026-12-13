@@ -69,7 +69,8 @@ Item {
             mapControl:     _root.map
             itemIndicator:  _takeoffIndicatorItem
             itemCoordinate: _missionItem.specifiesCoordinate ? _missionItem.coordinate : _missionItem.launchCoordinate
-            visible:        _root.interactive
+            // A takeoff at the launch location can't be dragged off an underway vehicle's home position
+            visible:        _root.interactive && !(_missionItem.homePositionFromVehicle && _missionItem.launchTakeoffAtSameLocation)
 
             onItemCoordinateChanged: {
                 if (_missionItem.specifiesCoordinate) {
@@ -88,7 +89,7 @@ Item {
             mapControl:     _root.map
             itemIndicator:  _launchIndicatorItem
             itemCoordinate: _missionItem.launchCoordinate
-            visible:        !_missionItem.launchTakeoffAtSameLocation && _root.interactive
+            visible:        !_missionItem.launchTakeoffAtSameLocation && _root.interactive && !_missionItem.homePositionFromVehicle
 
             onItemCoordinateChanged: _missionItem.launchCoordinate = itemCoordinate
         }
