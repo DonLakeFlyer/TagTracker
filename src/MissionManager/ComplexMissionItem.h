@@ -31,6 +31,7 @@ public:
     Q_PROPERTY(bool                 isSingleItem        READ isSingleItem           CONSTANT)
     Q_PROPERTY(QmlObjectListModel*  flightPathSegments  READ flightPathSegments     CONSTANT)
     Q_PROPERTY(bool                 terrainCollision    READ terrainCollision       NOTIFY terrainCollisionChanged)
+    Q_PROPERTY(double profileEntryDistance READ profileEntryDistance NOTIFY complexDistanceChanged)
 
     QmlObjectListModel* flightPathSegments  (void) { return &_flightPathSegments; }
 
@@ -48,6 +49,8 @@ public:
     /// @return The distance covered the complex mission item in meters.
     /// Signals complexDistanceChanged
     virtual double complexDistance(void) const = 0;
+
+    virtual double profileEntryDistance(void) const { return 0.0; }
 
     /// Load the complex mission item from Json
     ///     @param complexObject Complex mission item json object
@@ -117,7 +120,9 @@ protected slots:
 protected:
     void        _savePresetJson         (const QString& name, QJsonObject& presetObject);
     QJsonObject _loadPresetJson         (const QString& name);
-    void        _appendFlightPathSegment(FlightPathSegment::SegmentType segmentType, const QGeoCoordinate& coord1, double coord1AMSLAlt, const QGeoCoordinate& coord2, double coord2AMSLAlt);
+    void _appendFlightPathSegment(FlightPathSegment::SegmentType segmentType, const QGeoCoordinate& coord1,
+                                  double coord1AMSLAlt, const QGeoCoordinate& coord2, double coord2AMSLAlt,
+                                  bool prepend = false);
 
     bool                _isIncomplete =                 true;
     int                 _cTerrainCollisionSegments =    0;

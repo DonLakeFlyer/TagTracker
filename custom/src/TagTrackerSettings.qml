@@ -251,6 +251,59 @@ SettingsPage {
 
     QGCGroupBox {
         Layout.fillWidth:   true
+        heading:            qsTr("Tag Grid")
+
+        LabelledFactComboBox {
+            Layout.fillWidth:   true
+            label:              fact.shortDescription
+            fact:               _customSettings.gridLaneDirection
+        }
+
+        LabelledFactTextField {
+            Layout.fillWidth:   true
+            label:              fact.shortDescription
+            fact:               _customSettings.gridWidth
+        }
+
+        LabelledFactTextField {
+            Layout.fillWidth:   true
+            label:              fact.shortDescription
+            fact:               _customSettings.gridDepth
+        }
+
+        LabelledFactTextField {
+            Layout.fillWidth:   true
+            label:              fact.shortDescription
+            fact:               _customSettings.gridLaneSpacing
+        }
+
+        LabelledFactComboBox {
+            Layout.fillWidth:   true
+            label:              fact.shortDescription
+            fact:               _customSettings.gridStartSide
+        }
+
+        LabelledFactTextField {
+            Layout.fillWidth:   true
+            label:              fact.shortDescription
+            fact:               _customSettings.gridCruiseSpeed
+        }
+
+        LabelledFactTextField {
+            Layout.fillWidth:   true
+            label:              fact.shortDescription
+            fact:               _customSettings.gridTurnaroundDistance
+        }
+
+        FactCheckBoxSlider {
+            Layout.fillWidth:   true
+            text:               fact.shortDescription
+            fact:               _customSettings.gridAlternateTransects
+        }
+    }
+
+    QGCGroupBox {
+        Layout.fillWidth:   true
         heading:            qsTr("Display")
 
         LabelledFactComboBox {

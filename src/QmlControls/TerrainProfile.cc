@@ -58,6 +58,9 @@ void TerrainProfile::_updateSegmentCounts(FlightPathSegment* segment, int& cFlig
                                           int& cTerrainCollisionSegments, double& minProfileHeight,
                                           double& maxProfileHeight)
 {
+    minProfileHeight = std::fmin(minProfileHeight, std::fmin(segment->coord1AMSLAlt(), segment->coord2AMSLAlt()));
+    maxProfileHeight = std::fmax(maxProfileHeight, std::fmax(segment->coord1AMSLAlt(), segment->coord2AMSLAlt()));
+
     if (_shouldAddFlightProfileSegment(segment)) {
         if (segment->segmentType() == FlightPathSegment::SegmentTypeTerrainFrame) {
             cFlightProfileSegments += segment->amslTerrainHeights().count() - 1;

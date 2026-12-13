@@ -165,7 +165,8 @@ Rectangle {
                             height:     terrainProfile.height
                             width:      1
                             color:      qgcPal.textPrimary
-                            x:          (object.distanceFromStart * terrainProfile.pixelsPerMeter)
+                            x:          (object.distanceFromStart + (object.isSimpleItem ? 0 : object.profileEntryDistance))
+                                        * terrainProfile.pixelsPerMeter
                             visible:    complexItem.visible
 
                             MissionItemIndexLabel {

@@ -158,6 +158,23 @@ void TransectStyleComplexItemTest::_testAltitudes()
     }
 }
 
+void TransectStyleComplexItemTest::_testStaleTerrainAnswerIsIgnored()
+{
+    _transectStyleItem->cameraCalc()->setDistanceMode(QGroundControlQmlGlobal::AltitudeFrameCalcAboveTerrain);
+    TerrainPathQuery::PathHeightInfo_t segmentHeights;
+    segmentHeights.heights = {10.0, 10.0};
+
+    // The answer for a path of more segments than the transects now have
+    _transectStyleItem->terrainAnswerArrived({segmentHeights, segmentHeights, segmentHeights});
+    QCOMPARE(_transectStyleItem->readyForSaveState(), VisualMissionItem::NotReadyForSaveTerrain);
+
+    // The answer for a path the item no longer has at all
+    _transectStyleItem->surveyAreaPolygon()->clear();
+    QCOMPARE(_transectStyleItem->_transectCount(), 0);
+    _transectStyleItem->terrainAnswerArrived({segmentHeights});
+    QVERIFY(_transectStyleItem->readyForSaveState() != VisualMissionItem::ReadyForSave);
+}
+
 TestTransectStyleItem::TestTransectStyleItem(PlanMasterController* masterController)
     : TransectStyleComplexItem(masterController, false /* flyView */, QStringLiteral("UnitTestTransect")),
       rebuildTransectsPhase1Called(false),

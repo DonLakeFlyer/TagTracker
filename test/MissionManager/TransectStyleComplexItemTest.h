@@ -24,6 +24,7 @@ private slots:
     void _testRebuildTransects();
     void _testDistanceSignalling();
     void _testAltitudes();
+    void _testStaleTerrainAnswerIsIgnored();
 
 private:
     std::unique_ptr<MultiSignalSpy> _multiSpy;
@@ -38,6 +39,12 @@ public:
     TestTransectStyleItem(PlanMasterController* masterController);
 
     void adjustSurveAreaPolygon();
+
+    /// A terrain query's answer arriving, as from a query still in flight when the transects changed
+    void terrainAnswerArrived(const QList<TerrainPathQuery::PathHeightInfo_t>& pathHeightInfo)
+    {
+        _polyPathTerrainData(true, pathHeightInfo);
+    }
 
     // Overrides from ComplexMissionItem
     QString patternName() const final

@@ -42,6 +42,12 @@ void TakeoffMissionItem::_init(bool forLoad)
     _editorQml = QStringLiteral("qrc:/qml/QGroundControl/PlanView/SimpleItemEditor.qml");
 
     connect(_settingsItem, &MissionSettingsItem::coordinateChanged, this, &TakeoffMissionItem::launchCoordinateChanged);
+    connect(_settingsItem, &MissionSettingsItem::homePositionFromVehicleChanged, this,
+            &TakeoffMissionItem::homePositionFromVehicleChanged);
+    connect(_settingsItem, &MissionSettingsItem::coordinateChanged, this,
+            &TakeoffMissionItem::_followVehicleHomePosition);
+    connect(_settingsItem, &MissionSettingsItem::homePositionFromVehicleChanged, this,
+            &TakeoffMissionItem::_followVehicleHomePosition);
 
     if (_flyView) {
         _initLaunchTakeoffAtSameLocation();
@@ -96,8 +102,29 @@ QGeoCoordinate TakeoffMissionItem::launchCoordinate(void) const
     return _settingsItem->coordinate();
 }
 
+bool TakeoffMissionItem::homePositionFromVehicle(void) const
+{
+    return _settingsItem->homePositionFromVehicle();
+}
+
+void TakeoffMissionItem::_followVehicleHomePosition(void)
+{
+    // The user can't move a takeoff at the launch location while an underway vehicle fixes the home position
+    // (setCoordinate), so it has to follow the home position there itself
+    const QGeoCoordinate homePosition = _settingsItem->coordinate();
+    if (_launchTakeoffAtSameLocation && homePositionFromVehicle() && homePosition.isValid() &&
+        (coordinate().latitude() != homePosition.latitude() || coordinate().longitude() != homePosition.longitude())) {
+        SimpleMissionItem::setCoordinate(homePosition);
+    }
+}
+
 void TakeoffMissionItem::setCoordinate(const QGeoCoordinate& coordinate)
 {
+    // A takeoff at the launch location is at the home position, which an underway vehicle fixes
+    if (_launchTakeoffAtSameLocation && homePositionFromVehicle()) {
+        return;
+    }
+
     if (coordinate != this->coordinate()) {
         SimpleMissionItem::setCoordinate(coordinate);
         if (_launchTakeoffAtSameLocation) {
@@ -176,7 +203,7 @@ bool TakeoffMissionItem::load(const QJsonObject& json, int sequenceNumber, QStri
 
 void TakeoffMissionItem::_setLaunchCoordinate(const QGeoCoordinate& launchCoordinate)
 {
-    if (!launchCoordinate.isValid()) {
+    if (!launchCoordinate.isValid() || homePositionFromVehicle()) {
         return;
     }
 

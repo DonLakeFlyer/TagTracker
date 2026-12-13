@@ -13,6 +13,7 @@
 
 #include <QElapsedTimer>
 #include <QGeoCoordinate>
+#include <QHash>
 #include <QPointer>
 #include <QTimer>
 #include <QFile>
@@ -117,12 +118,23 @@ public:
     void                adjustSettingMetaData   (const QString& settingsGroup, FactMetaData& metaData, bool& userVisible) final;
     const QmlObjectListModel* customMapItems    (void) final;
     const QVariantList& toolBarIndicators       (void) final;
+    QList<PlanCreator*> planCreators            (PlanMasterController* planMasterController) final;
+    ComplexMissionItem* createComplexMissionItem(const QString& complexItemType, PlanMasterController* masterController, bool flyView, const QString& kmlOrShpFile = QString()) final;
 
     QQmlApplicationEngine* createQmlApplicationEngine  (QObject* parent) final;
     void                   destroyQmlApplicationEngine (QQmlApplicationEngine* qmlEngine) final;
 
     static double normalizeHeading(double heading);
     static const char* controllerStatusString(int status);
+
+    /// Yaw in degrees, [0, 360), from an ATTITUDE or ATTITUDE_QUATERNION message, worked out as
+    /// VehicleFactGroup does but not truncated to whole degrees. NaN for any other message.
+    static double unroundedYawDeg(const mavlink_message_t& message);
+
+    /// The vehicle's latest unrounded yaw (unroundedYawDeg) from its flight controller. QGC's heading() Fact is the
+    /// same value truncated, for display. Once ATTITUDE_QUATERNION has arrived ATTITUDE is ignored, as in
+    /// VehicleFactGroup. NaN until one has arrived.
+    double unroundedHeadingDeg(const Vehicle* vehicle) const;
 
 signals:
     void controllerLostHeartbeatChanged ();
@@ -148,6 +160,7 @@ private slots:
 
 private:
     void    _addDefaultUdpLink          (LinkManager* linkManager, const QString& name, quint16 localPort, const QString& hostName, quint16 hostPort);
+    void    _recordUnroundedYaw         (Vehicle* vehicle, const mavlink_message_t& message);
     void    _handleUavrtPulse           (Vehicle* vehicle, const mavlink_tunnel_t& tunnel);
     void    _handlePythonPulse          (const mavlink_tunnel_t& tunnel);
     void    _handleDetectorHeartbeat    (const mavlink_tunnel_t& tunnel);
@@ -216,6 +229,14 @@ private:
     double                  _maxSNR = qQNaN();
     double                  _minSNR = qQNaN();
     double                  _priorBearingDeg = qQNaN();
+
+    struct UnroundedYaw
+    {
+        double deg = qQNaN();
+        bool fromQuaternion = false;
+    };
+
+    QHash<int, UnroundedYaw> _unroundedYaw;  ///< By vehicle id
 
     QQmlApplicationEngine*  _qmlEngine = nullptr;
     class CustomOverrideInterceptor* _urlInterceptor = nullptr;

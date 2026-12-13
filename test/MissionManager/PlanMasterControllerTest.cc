@@ -653,7 +653,7 @@ void PlanMasterControllerTest::_testManualCreationRestoredOnIndividualItemRemova
 
 void PlanMasterControllerTest::_testPlanCreatorsFiltered()
 {
-    // MultiRotor supports StructureScan — expect all 4 creators
+    // MultiRotor supports StructureScan — expect every creator
     PlanMasterController multiRotorController(MAV_AUTOPILOT_PX4, MAV_TYPE_QUADROTOR);
     multiRotorController.setFlyView(false);
     multiRotorController.start();
@@ -661,7 +661,8 @@ void PlanMasterControllerTest::_testPlanCreatorsFiltered()
     const int multiRotorCount = multiRotorController.planCreators()->count();
     QVERIFY(multiRotorCount > 0);
 
-    // FixedWing does not support StructureScan — expect one fewer creator
+    // FixedWing does not support StructureScan — expect only the creators which support fixed wing. A custom build
+    // can add creators of its own for either vehicle class.
     PlanMasterController fixedWingController(MAV_AUTOPILOT_PX4, MAV_TYPE_FIXED_WING);
     fixedWingController.setFlyView(false);
     fixedWingController.start();
@@ -669,7 +670,16 @@ void PlanMasterControllerTest::_testPlanCreatorsFiltered()
     const int fixedWingCount = fixedWingController.planCreators()->count();
     QVERIFY(fixedWingCount > 0);
 
-    QCOMPARE(fixedWingCount, multiRotorCount - 1);
+    int fixedWingSupportedCount = 0;
+    for (int i = 0; i < multiRotorCount; i++) {
+        const PlanCreator* const creator = multiRotorController.planCreators()->value<PlanCreator*>(i);
+        QVERIFY(creator);
+        if (creator->supportsVehicleClass(QGCMAVLink::VehicleClassFixedWing)) {
+            fixedWingSupportedCount++;
+        }
+    }
+    QVERIFY(fixedWingSupportedCount < multiRotorCount);
+    QCOMPARE(fixedWingCount, fixedWingSupportedCount);
 }
 
 void PlanMasterControllerTest::_testEditMarksDirtyForSave_data()
